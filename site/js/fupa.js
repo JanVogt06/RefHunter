@@ -194,14 +194,17 @@ const Fupa = (() => {
   }
 
   /**
-   * Turns an image base path into a concrete URL for one size variant.
+   * Turns an image base path into a URL for one size variant, routed through
+   * the same-origin relay. The images are not fetched from fupa directly
+   * because their CDN sometimes serves cached copies without the CORS header,
+   * which no browser-side workaround can repair.
    *
    * @param {string} path Image base path from the API.
    * @param {string} variant Variant file name, for example 1920xauto.jpeg.
-   * @returns {string} Absolute image URL.
+   * @returns {string} Relative image URL on this origin.
    */
   function imageUrl(path, variant) {
-    return `${path}${variant}`;
+    return `${CONFIG.imageBase}${path.slice(IMAGE_HOST.length)}${variant}`;
   }
 
   /**

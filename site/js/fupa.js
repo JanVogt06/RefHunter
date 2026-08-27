@@ -1,6 +1,9 @@
 const Fupa = (() => {
   const GALLERY_STREAM_TYPE = 'galerie';
   const SEASON_FLOOR = 2005;
+  const RATE_LIMIT_RETRIES = 2;
+  const RATE_LIMIT_FALLBACK_MS = 5000;
+  const RATE_LIMIT_CAP_MS = 60000;
   const EMPTY_SEASON_LIMIT = 3;
   const IMAGE_HOST = 'https://image.fupa.net/';
 
@@ -52,37 +55,65 @@ const Fupa = (() => {
   }
 
   /**
+   * Reads how long to wait before repeating a throttled request.
+   *
+   * @param {Response} response Response carrying a Retry-After header.
+   * @returns {number} Delay in milliseconds.
+   */
+  function retryDelay(response) {
+    const seconds = Number(response.headers.get('Retry-After'));
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      return RATE_LIMIT_FALLBACK_MS;
+    }
+    return Math.min(seconds * 1000, RATE_LIMIT_CAP_MS);
+  }
+
+  /**
    * Fetches a fupa API path through the same-origin reverse proxy that serves
-   * this page.
+   * this page, waiting and repeating while fupa throttles the request.
    *
    * @param {string} path API path relative to the fupa API root.
    * @returns {Promise<Object|Array>} Parsed JSON payload.
    */
   async function request(path) {
-    let response;
-    try {
-      response = await fetch(CONFIG.apiBase + path, {
-        headers: { Accept: 'application/json' },
-      });
-    } catch (error) {
-      throw new FupaError('Der API-Proxy ist nicht erreichbar.', 'proxy-unreachable');
-    }
+    for (let attempt = 0; ; attempt += 1) {
+      let response;
+      try {
+        response = await fetch(CONFIG.apiBase + path, {
+          headers: { Accept: 'application/json' },
+        });
+      } catch (error) {
+        throw new FupaError('Der API-Proxy ist nicht erreichbar.', 'proxy-unreachable');
+      }
 
-    if (response.status === 404) {
-      throw new FupaError('Diese Seite gibt es auf fupa.net nicht.', 'not-found');
-    }
+      if (response.status === 429) {
+        if (attempt >= RATE_LIMIT_RETRIES) {
+          throw new FupaError(
+            'fupa.net bremst die Anfragen gerade aus.',
+            'rate-limited',
+          );
+        }
+        const delay = retryDelay(response);
+        await new Promise((resolve) => { setTimeout(resolve, delay); });
+        continue;
+      }
 
-    if (!response.ok) {
-      throw new FupaError(
-        `Die fupa-API hat mit Status ${response.status} geantwortet.`,
-        'api-error',
-      );
-    }
+      if (response.status === 404) {
+        throw new FupaError('Diese Seite gibt es auf fupa.net nicht.', 'not-found');
+      }
 
-    try {
-      return await response.json();
-    } catch (error) {
-      throw new FupaError('Die Antwort war kein gültiges JSON.', 'bad-response');
+      if (!response.ok) {
+        throw new FupaError(
+          `Die fupa-API hat mit Status ${response.status} geantwortet.`,
+          'api-error',
+        );
+      }
+
+      try {
+        return await response.json();
+      } catch (error) {
+        throw new FupaError('Die Antwort war kein gültiges JSON.', 'bad-response');
+      }
     }
   }
 

@@ -22,6 +22,9 @@
       + 'öffne die Seite über seinen Port, nicht als lokale Datei.',
     'api-error':
       'fupa.net hat einen Fehler gemeldet. Versuche es in ein paar Minuten noch einmal.',
+    'rate-limited':
+      'fupa.net erlaubt nur eine begrenzte Zahl von Anfragen. Warte etwa eine '
+      + 'Minute und versuche es dann noch einmal.',
     'zip-too-large':
       'Das Archiv würde die Grenzen des ZIP-Formats sprengen (4 GB oder 65.535 Dateien). '
       + 'Lade einzelne Spiele statt des ganzen Profils.',

@@ -1,5 +1,7 @@
 const Fupa = (() => {
   const GALLERY_STREAM_TYPE = 'galerie';
+  const SEASON_FLOOR = 2005;
+  const EMPTY_SEASON_LIMIT = 3;
   const IMAGE_HOST = 'https://image.fupa.net/';
 
   class FupaError extends Error {
@@ -35,6 +37,11 @@ const Fupa = (() => {
     const photosUrl = cleaned.match(/fupa\.net\/photos\/[a-z0-9-]*?(\d+)\/?$/i);
     if (photosUrl) {
       return { kind: 'gallery', id: photosUrl[1] };
+    }
+
+    const refereeUrl = cleaned.match(/fupa\.net\/referee\/([a-z0-9-]+)\/?$/i);
+    if (refereeUrl) {
+      return { kind: 'referee', slug: refereeUrl[1] };
     }
 
     if (/^[a-z0-9-]+$/i.test(cleaned) && /\d/.test(cleaned)) {
@@ -152,6 +159,113 @@ const Fupa = (() => {
   }
 
   /**
+   * Builds the fupa season name for a season that starts in the given year.
+   *
+   * @param {number} startYear Year the season starts in.
+   * @returns {string} Season name such as 2025-26.
+   */
+  function seasonName(startYear) {
+    return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
+  }
+
+  /**
+   * Determines the start year of the season that is currently running. German
+   * football seasons start in July.
+   *
+   * @param {Date} [today] Reference date.
+   * @returns {number} Start year of the current season.
+   */
+  function currentSeasonStart(today) {
+    const date = today || new Date();
+    return date.getMonth() >= 6 ? date.getFullYear() : date.getFullYear() - 1;
+  }
+
+  /**
+   * Loads the profile of a referee.
+   *
+   * @param {string} slug Referee slug taken from the fupa.net URL.
+   * @returns {Promise<Object>} Referee payload.
+   */
+  function loadReferee(slug) {
+    return request(`v1/referees/${encodeURIComponent(slug)}`);
+  }
+
+  /**
+   * Loads the matches a referee officiated in one season, grouped by
+   * competition.
+   *
+   * @param {string} slug Referee slug.
+   * @param {string} season Season name such as 2025-26.
+   * @returns {Promise<Array>} Competition groups.
+   */
+  function loadRefereeSeason(slug, season) {
+    return request(
+      `v1/referees/${encodeURIComponent(slug)}/seasons/${encodeURIComponent(season)}/matches`,
+    );
+  }
+
+  /**
+   * Flattens the competition groups of a season into a plain match list.
+   *
+   * @param {Array} groups Competition groups as returned by the API.
+   * @returns {Array<{slug: string, kickoff: string}>} Matches.
+   */
+  function flattenSeason(groups) {
+    if (!Array.isArray(groups)) {
+      return [];
+    }
+    return groups
+      .flatMap((group) => (group && Array.isArray(group.matches) ? group.matches : []))
+      .filter((match) => match && match.slug)
+      .map((match) => ({ slug: match.slug, kickoff: match.kickoff || '' }));
+  }
+
+  /**
+   * Walks the seasons of a referee backwards from the one currently running and
+   * collects every match, stopping once several seasons in a row come back
+   * without data.
+   *
+   * @param {string} slug Referee slug.
+   * @param {function(string, number): void} [onSeason] Called per season with
+   *   its name and match count.
+   * @returns {Promise<Array<{slug: string, kickoff: string, season: string}>>} Matches.
+   */
+  async function loadRefereeMatches(slug, onSeason) {
+    const matches = [];
+    const seen = new Set();
+    let year = currentSeasonStart();
+    let empty = 0;
+
+    while (empty < EMPTY_SEASON_LIMIT && year >= SEASON_FLOOR) {
+      const season = seasonName(year);
+      let groups = null;
+      try {
+        groups = await loadRefereeSeason(slug, season);
+      } catch (error) {
+        if (error.code !== 'not-found') {
+          throw error;
+        }
+      }
+
+      const found = flattenSeason(groups);
+      empty = found.length ? 0 : empty + 1;
+      found.forEach((match) => {
+        if (!seen.has(match.slug)) {
+          seen.add(match.slug);
+          matches.push({ ...match, season });
+        }
+      });
+
+      if (onSeason) {
+        onSeason(season, found.length);
+      }
+      year -= 1;
+    }
+
+    return matches;
+  }
+
+  /**
    * Reads the home and away team names of a match, falling back to the names
    * nested inside a gallery payload.
    *
@@ -171,6 +285,10 @@ const Fupa = (() => {
     parseInput,
     loadMatch,
     loadStream,
+    loadReferee,
+    loadRefereeMatches,
+    seasonName,
+    currentSeasonStart,
     loadGallery,
     extractGalleries,
     photoPaths,

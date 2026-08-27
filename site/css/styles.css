@@ -8,6 +8,7 @@
   --accent-dark: #003c69;
   --accent-ink: #ffffff;
   --danger: #c0392b;
+  --warning: #a35c00;
   --radius: 10px;
   --shadow: 0 1px 3px rgba(16, 32, 48, 0.08), 0 8px 24px rgba(16, 32, 48, 0.06);
 }
@@ -22,6 +23,7 @@
     --accent: #2bb3ee;
     --accent-dark: #0a5b91;
     --danger: #ff8a7a;
+    --warning: #f0b357;
     --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.3);
   }
 }
@@ -129,6 +131,11 @@ body {
 
 .status.is-error {
   color: var(--danger);
+  font-weight: 600;
+}
+
+.status.is-warning {
+  color: var(--warning);
   font-weight: 600;
 }
 

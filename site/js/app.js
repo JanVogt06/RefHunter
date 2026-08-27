@@ -1,7 +1,9 @@
 (() => {
   const PREVIEW_VARIANT = '300x200.jpeg';
   const PREVIEW_LIMIT = 12;
-  const RETRY_DELAY_MS = 400;
+  const IMAGE_ATTEMPTS = 4;
+  const IMAGE_BACKOFF_MS = [500, 1500, 4000];
+  const RETRY_CAP_MS = 60000;
 
   const form = document.getElementById('search-form');
   const input = document.getElementById('link-input');
@@ -91,6 +93,7 @@
    */
   function setStatus(message, code) {
     status.textContent = message || '';
+    status.classList.remove('is-warning');
     status.classList.toggle('is-error', Boolean(code));
     if (message && code && HINTS[code]) {
       const hint = document.createElement('span');
@@ -98,6 +101,18 @@
       hint.innerHTML = HINTS[code];
       status.appendChild(hint);
     }
+  }
+
+  /**
+   * Writes a message into the status line that reports a partial result rather
+   * than a failure.
+   *
+   * @param {string} message Text to show.
+   */
+  function setNotice(message) {
+    status.textContent = message;
+    status.classList.remove('is-error');
+    status.classList.add('is-warning');
   }
 
   /**
@@ -270,29 +285,54 @@
   }
 
   /**
+   * Waits for the given number of milliseconds.
+   *
+   * @param {number} ms Delay.
+   * @returns {Promise<void>} Resolves once the delay has passed.
+   */
+  function wait(ms) {
+    return new Promise((resolve) => { setTimeout(resolve, ms); });
+  }
+
+  /**
    * Fetches one image and returns it as a blob together with the checksum the
-   * archive needs, retrying once on failure.
+   * archive needs. Transient failures are repeated with a growing delay, and a
+   * throttled host is given the time it asks for.
    *
    * @param {string} url Absolute image URL.
    * @returns {Promise<{blob: Blob, crc: number, size: number}>} Image payload.
    */
   async function fetchImage(url) {
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    let lastError = null;
+
+    for (let attempt = 0; attempt < IMAGE_ATTEMPTS; attempt += 1) {
+      if (attempt > 0) {
+        await wait(IMAGE_BACKOFF_MS[Math.min(attempt - 1, IMAGE_BACKOFF_MS.length - 1)]);
+      }
+
       try {
         const response = await fetch(url);
+
+        if (response.status === 429 || response.status === 503) {
+          const seconds = Number(response.headers.get('Retry-After'));
+          if (Number.isFinite(seconds) && seconds > 0) {
+            await wait(Math.min(seconds * 1000, RETRY_CAP_MS));
+          }
+          throw new Error(`Status ${response.status}`);
+        }
+
         if (!response.ok) {
           throw new Error(`Status ${response.status}`);
         }
+
         const bytes = new Uint8Array(await response.arrayBuffer());
         return { blob: new Blob([bytes]), crc: Zip.crc32(bytes), size: bytes.length };
       } catch (error) {
-        if (attempt === 1) {
-          throw error;
-        }
-        await new Promise((resolve) => { setTimeout(resolve, RETRY_DELAY_MS); });
+        lastError = error;
       }
     }
-    throw new Error('unreachable');
+
+    throw lastError || new Error('unreachable');
   }
 
   /**
@@ -421,32 +461,77 @@
     progressBar.style.width = '0';
     progressLabel.textContent = `0 von ${formatCount(targets.length)} Fotos geladen`;
 
-    try {
-      const entries = new Array(targets.length);
-      let finished = 0;
-      let bytes = 0;
+    const entries = new Array(targets.length);
+    let finished = 0;
+    let bytes = 0;
 
+    const report = () => {
+      const missing = finished - entries.filter(Boolean).length;
+      progressBar.style.width = `${(finished / targets.length) * 100}%`;
+      progressLabel.textContent = `${formatCount(finished)} von `
+        + `${formatCount(targets.length)} Fotos geladen — ${formatSize(bytes)}`
+        + (missing ? ` · ${formatCount(missing)} fehlgeschlagen` : '');
+    };
+
+    const load = async (target, index) => {
+      const { blob, crc, size } = await fetchImage(target.url);
+      entries[index] = { name: target.name, data: blob, crc, size };
+      bytes += size;
+    };
+
+    try {
       await runPool(targets, CONFIG.concurrency, async (target, index) => {
-        const { blob, crc, size } = await fetchImage(target.url);
-        entries[index] = { name: target.name, data: blob, crc, size };
+        try {
+          await load(target, index);
+        } catch (error) {
+          entries[index] = undefined;
+        }
         finished += 1;
-        bytes += size;
-        progressBar.style.width = `${(finished / targets.length) * 100}%`;
-        progressLabel.textContent = `${formatCount(finished)} von `
-          + `${formatCount(targets.length)} Fotos geladen — ${formatSize(bytes)}`;
+        report();
       });
 
+      const stragglers = targets
+        .map((target, index) => ({ target, index }))
+        .filter(({ index }) => !entries[index]);
+
+      if (stragglers.length) {
+        progressLabel.textContent = `Wiederhole ${formatCount(stragglers.length)} Fotos …`;
+        for (const { target, index } of stragglers) {
+          try {
+            await load(target, index);
+          } catch (error) {
+            entries[index] = undefined;
+          }
+        }
+      }
+
+      const usable = entries.filter(Boolean);
+      const missing = targets.length - usable.length;
+
+      if (!usable.length) {
+        setStatus('Es konnte kein einziges Foto geladen werden.', 'download-failed');
+        progressLabel.textContent = '';
+        return;
+      }
+
       progressLabel.textContent = 'Packe ZIP …';
-      const archive = await Zip.create(entries);
+      const archive = await Zip.create(usable);
       saveBlob(archive, `${zipName}.zip`);
-      progressLabel.textContent = `Fertig — ${formatCount(entries.length)} Fotos in `
+      progressLabel.textContent = `Fertig — ${formatCount(usable.length)} Fotos in `
         + `${jobs.length} ${jobs.length === 1 ? 'Ordner' : 'Ordnern'}, ${formatSize(archive.size)}`;
+
+      if (missing) {
+        setNotice(
+          `${formatCount(missing)} von ${formatCount(targets.length)} Fotos waren nicht `
+          + 'abrufbar und fehlen im Archiv. Die Nummerierung hat dort eine Lücke.',
+        );
+      }
     } catch (error) {
       const tooLarge = error && error.message === 'zip-too-large';
       setStatus(
         tooLarge
           ? 'Das Archiv ist zu groß für das ZIP-Format.'
-          : 'Mindestens ein Foto konnte nicht geladen werden.',
+          : 'Das Archiv konnte nicht gebaut werden.',
         tooLarge ? 'zip-too-large' : 'download-failed',
       );
       progressLabel.textContent = '';

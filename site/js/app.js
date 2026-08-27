@@ -2,8 +2,9 @@
   const PREVIEW_VARIANT = '300x200.jpeg';
   const PREVIEW_LIMIT = 12;
   const IMAGE_ATTEMPTS = 4;
+  const STRAGGLER_ATTEMPTS = 2;
   const IMAGE_BACKOFF_MS = [500, 1500, 4000];
-  const RETRY_CAP_MS = 60000;
+  const RETRY_CAP_MS = 15000;
 
   const form = document.getElementById('search-form');
   const input = document.getElementById('link-input');
@@ -299,13 +300,15 @@
    * archive needs. Transient failures are repeated with a growing delay, and a
    * throttled host is given the time it asks for.
    *
-   * @param {string} url Absolute image URL.
+   * @param {string} url Image URL on this origin.
+   * @param {number} [attempts] Number of tries, defaults to IMAGE_ATTEMPTS.
    * @returns {Promise<{blob: Blob, crc: number, size: number}>} Image payload.
    */
-  async function fetchImage(url) {
+  async function fetchImage(url, attempts) {
+    const budget = attempts || IMAGE_ATTEMPTS;
     let lastError = null;
 
-    for (let attempt = 0; attempt < IMAGE_ATTEMPTS; attempt += 1) {
+    for (let attempt = 0; attempt < budget; attempt += 1) {
       if (attempt > 0) {
         await wait(IMAGE_BACKOFF_MS[Math.min(attempt - 1, IMAGE_BACKOFF_MS.length - 1)]);
       }
@@ -473,8 +476,8 @@
         + (missing ? ` · ${formatCount(missing)} fehlgeschlagen` : '');
     };
 
-    const load = async (target, index) => {
-      const { blob, crc, size } = await fetchImage(target.url);
+    const load = async (target, index, attempts) => {
+      const { blob, crc, size } = await fetchImage(target.url, attempts);
       entries[index] = { name: target.name, data: blob, crc, size };
       bytes += size;
     };
@@ -495,14 +498,19 @@
         .filter(({ index }) => !entries[index]);
 
       if (stragglers.length) {
-        progressLabel.textContent = `Wiederhole ${formatCount(stragglers.length)} Fotos …`;
-        for (const { target, index } of stragglers) {
+        let retried = 0;
+        progressLabel.textContent = `Wiederhole 0 von ${formatCount(stragglers.length)} Fotos …`;
+
+        await runPool(stragglers, CONFIG.concurrency, async ({ target, index }) => {
           try {
-            await load(target, index);
+            await load(target, index, STRAGGLER_ATTEMPTS);
           } catch (error) {
             entries[index] = undefined;
           }
-        }
+          retried += 1;
+          progressLabel.textContent = `Wiederhole ${formatCount(retried)} von `
+            + `${formatCount(stragglers.length)} Fotos …`;
+        });
       }
 
       const usable = entries.filter(Boolean);

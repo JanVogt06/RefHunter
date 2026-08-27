@@ -55,20 +55,45 @@ const Zip = (() => {
   }
 
   /**
-   * Builds a store-only ZIP archive from a flat list of entries. Directory
-   * entries are derived from the slashes inside the entry names.
+   * Reads the stored size and checksum of an entry payload, reusing values the
+   * caller already computed so blob payloads never have to be held in memory.
    *
-   * @param {Array<{name: string, data: Uint8Array}>} entries Files to archive.
-   * @param {Date} [modified] Timestamp stored for every entry.
-   * @returns {Blob} The finished archive.
+   * @param {{data: (Uint8Array|Blob), crc: (number|undefined), size: (number|undefined)}} entry
+   * @returns {Promise<{size: number, crc: number}>} Size and checksum.
    */
-  function create(entries, modified) {
+  async function describe(entry) {
+    const payload = entry.data;
+    const size = entry.size !== undefined
+      ? entry.size
+      : (payload.size !== undefined ? payload.size : payload.length);
+
+    if (entry.crc !== undefined) {
+      return { size, crc: entry.crc };
+    }
+
+    const bytes = payload instanceof Uint8Array
+      ? payload
+      : new Uint8Array(await payload.arrayBuffer());
+    return { size, crc: crc32(bytes) };
+  }
+
+  /**
+   * Builds a store-only ZIP archive from a flat list of entries. Directory
+   * entries are derived from the slashes inside the entry names. Payloads may
+   * be byte arrays or blobs; passing a blob together with its precomputed crc
+   * keeps the archive out of the JavaScript heap.
+   *
+   * @param {Array<{name: string, data: (Uint8Array|Blob), crc: (number|undefined), size: (number|undefined)}>} entries
+   * @param {Date} [modified] Timestamp stored for every entry.
+   * @returns {Promise<Blob>} The finished archive.
+   */
+  async function create(entries, modified) {
     const stamp = dosTimestamp(modified || new Date());
     const encoder = new TextEncoder();
     const records = [];
     const seenDirectories = new Set();
 
-    entries.forEach((entry) => {
+    for (const entry of entries) {
       const segments = entry.name.split('/');
       segments.pop();
       let prefix = '';
@@ -76,11 +101,17 @@ const Zip = (() => {
         prefix += `${segment}/`;
         if (!seenDirectories.has(prefix)) {
           seenDirectories.add(prefix);
-          records.push({ name: prefix, data: new Uint8Array(0), directory: true });
+          records.push({
+            name: prefix, data: new Uint8Array(0), size: 0, crc: 0, directory: true,
+          });
         }
       });
-      records.push({ name: entry.name, data: entry.data, directory: false });
-    });
+
+      const { size, crc } = await describe(entry);
+      records.push({
+        name: entry.name, data: entry.data, size, crc, directory: false,
+      });
+    }
 
     const chunks = [];
     const central = [];
@@ -88,7 +119,7 @@ const Zip = (() => {
 
     records.forEach((record) => {
       const name = encoder.encode(record.name);
-      const checksum = crc32(record.data);
+      const checksum = record.crc;
       const header = new Uint8Array(30 + name.length);
       writeUint(header, 0, 0x04034b50, 4);
       writeUint(header, 4, 20, 2);
@@ -97,8 +128,8 @@ const Zip = (() => {
       writeUint(header, 10, stamp.time, 2);
       writeUint(header, 12, stamp.date, 2);
       writeUint(header, 14, checksum, 4);
-      writeUint(header, 18, record.data.length, 4);
-      writeUint(header, 22, record.data.length, 4);
+      writeUint(header, 18, record.size, 4);
+      writeUint(header, 22, record.size, 4);
       writeUint(header, 26, name.length, 2);
       writeUint(header, 28, 0, 2);
       header.set(name, 30);
@@ -113,8 +144,8 @@ const Zip = (() => {
       writeUint(entryHeader, 12, stamp.time, 2);
       writeUint(entryHeader, 14, stamp.date, 2);
       writeUint(entryHeader, 16, checksum, 4);
-      writeUint(entryHeader, 20, record.data.length, 4);
-      writeUint(entryHeader, 24, record.data.length, 4);
+      writeUint(entryHeader, 20, record.size, 4);
+      writeUint(entryHeader, 24, record.size, 4);
       writeUint(entryHeader, 28, name.length, 2);
       writeUint(entryHeader, 30, 0, 2);
       writeUint(entryHeader, 32, 0, 2);
@@ -125,7 +156,7 @@ const Zip = (() => {
       entryHeader.set(name, 46);
       central.push(entryHeader);
 
-      offset += header.length + record.data.length;
+      offset += header.length + record.size;
     });
 
     const centralSize = central.reduce((total, part) => total + part.length, 0);

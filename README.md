@@ -9,13 +9,38 @@ Self-hosted: one container, no accounts, no third-party services, no build step.
 
 ## Quick start
 
-Pull the published image:
+### On a server, without a checkout
+
+You do not need the source to run PicHunter — one file is enough. Create
+`docker-compose.yml` in an empty directory:
+
+```yaml
+services:
+  pichunter:
+    image: ghcr.io/janvogt06/pichunter:latest
+    container_name: pichunter
+    restart: unless-stopped
+    ports:
+      - "${PICHUNTER_PORT:-8002}:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+```
+
+Then:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-Or build it yourself from the checkout:
+Pin a version instead of `latest` if you would rather decide yourself when to
+update. Note that the `docker-compose.yml` in this repository additionally
+carries `build: .` for local development; on a machine without the source that
+key is useless and `--build` would fail, so leave it out there.
+
+### From a checkout
 
 ```bash
 docker compose up -d --build

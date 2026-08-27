@@ -38,11 +38,15 @@ does not forward one, the instance is reachable inside your network only.
 
 ## What it does
 
-1. You paste a match link such as
-   `https://www.fupa.net/match/vfb-oberweimar-m1-sv-schott-jena-m2-260711`.
-2. PicHunter reads the match, finds every photo gallery attached to it and
-   collects the photos.
-3. It packs them into `Heimmannschaft - Gastmannschaft.zip`:
+Paste one of these:
+
+| Link | Result |
+| --- | --- |
+| `fupa.net/match/<slug>` | the photos of that match |
+| `fupa.net/photos/<slug>` | the photos of that gallery |
+| `fupa.net/referee/<slug>` | the photos of every match that referee officiated |
+
+### A single match
 
 ```
 VfB Oberweimar - SV SCHOTT Jena II.zip
@@ -53,13 +57,44 @@ VfB Oberweimar - SV SCHOTT Jena II.zip
 ```
 
 Matches without photos are reported as such instead of producing an empty
-archive. Direct gallery links (`https://www.fupa.net/photos/…`) work as well.
-If a match carries several galleries, all photos land in the same folder with
-continuous numbering.
+archive. If a match carries several galleries, all photos land in the same
+folder with continuous numbering.
+
+### A referee profile
+
+PicHunter walks every season the referee appears in, checks each match for
+galleries and packs one folder per match that actually has photos. Matches
+without photos get no folder. The folder name is prefixed with the kickoff date
+so the archive sorts chronologically and repeated fixtures cannot collide, while
+the file names stay short:
+
+```
+Jan Vogt.zip
+├── 2023-08-19 FC Thüringen Jena - SV Rositz/
+│   ├── FC Thüringen Jena - SV Rositz - 001.jpg
+│   └── …
+├── 2025-11-15 SV Blau-Weiß 90 Neustadt-Orla - FSV 1996 Preußen Bad Langensalza/
+└── 2026-07-11 VfB Oberweimar - SV SCHOTT Jena II/
+```
+
+The season list is not part of the API, so the seasons are walked backwards from
+the one currently running until three in a row come back without matches.
+
+Be aware of the scale. The match list does not say whether photos exist — that
+only shows in each match's stream — so a profile with 220 matches costs 220
+stream requests, which takes about ten seconds at the configured concurrency.
+Downloading everything can easily reach a gigabyte. Image data is held as blobs
+rather than byte arrays so the browser can spill it to disk instead of the
+JavaScript heap, but the ZIP format itself caps out at 4 GB and 65,535 files;
+beyond that the download is refused with a clear message rather than producing a
+broken archive.
 
 Photos are downloaded at `1920xauto` — 1920 pixels wide with the original
 aspect ratio preserved. That is the largest variant fupa.net offers; the
 photographers' original files are not publicly available.
+
+Only three small JSON requests per match pass through the proxy; the photos
+themselves are fetched directly by the browser.
 
 ## How it works
 
@@ -80,9 +115,14 @@ The photos themselves are a different story: `image.fupa.net` sends
 three small JSON requests per match pass through nginx; the megabytes of photo
 data do not.
 
-The proxy accepts only the three paths the app actually needs
-(`v1/matches/<slug>`, `v2/matches/<slug>/stream`, `v1/galleries/<id>`) and
-nothing else, so it cannot be repurposed as a general fupa.net relay.
+The proxy accepts only the paths the app actually needs and nothing else, so it
+cannot be repurposed as a general fupa.net relay:
+
+- `v1/matches/<slug>`
+- `v2/matches/<slug>/stream`
+- `v1/galleries/<id>`
+- `v1/referees/<slug>`
+- `v1/referees/<slug>/seasons/<season>/matches`
 
 ## Releases
 
@@ -109,7 +149,7 @@ there is no proxy behind `/fupa/` then.
 | --- | --- |
 | `site/index.html` | Page markup |
 | `site/css/styles.css` | Styling, light and dark |
-| `site/js/config.js` | API route, image variant, parallel downloads |
+| `site/js/config.js` | API route, image variant, parallel downloads and scans |
 | `site/js/fupa.js` | fupa.net API client and link parsing |
 | `site/js/zip.js` | Dependency-free store-only ZIP writer |
 | `site/js/app.js` | Interface logic |

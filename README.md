@@ -143,10 +143,21 @@ JavaScript read a cross-origin response if the other origin allows it via
 page means the browser never makes a cross-origin request in the first place —
 no CORS involved, nothing to configure.
 
-The photos themselves are a different story: `image.fupa.net` sends
-`Access-Control-Allow-Origin: *`, so the browser fetches them **directly**. Only
-three small JSON requests per match pass through nginx; the megabytes of photo
-data do not.
+The photos take the same route, for a less obvious reason. `image.fupa.net`
+does send `Access-Control-Allow-Origin: *` — but it sits behind CloudFront, and
+some cached copies come back **without** that header: HTTP 200, the bytes
+arrive, and the browser discards them. Which copy you get depends on request
+properties a page cannot control (`Accept-Encoding` is a forbidden header name
+in the Fetch spec), a cache-busting query string is ignored by the CDN, and
+`mode: 'no-cors'` yields an unreadable opaque response. Retrying is useless
+because every attempt lands on the same cached copy. Observed on roughly 1.5% of
+photos in a large download, reproducibly, across two machines and both Chrome
+and Safari.
+
+Routing the images through nginx as well removes the problem at the root: a
+server has no CORS check, so a missing header simply does not matter. The cost
+is that the photo bytes pass through the container; nginx streams them with
+`proxy_buffering off` instead of holding them.
 
 nginx needs a DNS server to resolve `api.fupa.net`, and which one is correct
 depends on how the container is started: Docker's built-in resolver at
@@ -158,11 +169,12 @@ works on either kind of network.
 The proxy accepts only the paths the app actually needs and nothing else, so it
 cannot be repurposed as a general fupa.net relay:
 
-- `v1/matches/<slug>`
-- `v2/matches/<slug>/stream`
-- `v1/galleries/<id>`
-- `v1/referees/<slug>`
-- `v1/referees/<slug>/seasons/<season>/matches`
+- `/fupa/v1/matches/<slug>`
+- `/fupa/v2/matches/<slug>/stream`
+- `/fupa/v1/galleries/<id>`
+- `/fupa/v1/referees/<slug>`
+- `/fupa/v1/referees/<slug>/seasons/<season>/matches`
+- `/img/gallery/<id>/<variant>` to `image.fupa.net`
 
 ## Releases
 
@@ -189,7 +201,7 @@ there is no proxy behind `/fupa/` then.
 | --- | --- |
 | `site/index.html` | Page markup |
 | `site/css/styles.css` | Styling, light and dark |
-| `site/js/config.js` | API route, image variant, parallel downloads and scans |
+| `site/js/config.js` | API and image routes, image variant, parallel downloads and scans |
 | `site/js/fupa.js` | fupa.net API client and link parsing |
 | `site/js/zip.js` | Dependency-free store-only ZIP writer |
 | `site/js/app.js` | Interface logic |

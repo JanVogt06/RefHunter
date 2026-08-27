@@ -21,8 +21,8 @@ Or build it yourself from the checkout:
 docker compose up -d --build
 ```
 
-Then open http://localhost:8080. On other machines in the same network use the
-host's address, for example `http://192.168.1.20:8080`.
+Then open http://localhost:8002. On other machines in the same network use the
+host's address, for example `http://192.168.1.20:8002`.
 
 The port can be changed without touching the Compose file:
 
@@ -31,7 +31,7 @@ PICHUNTER_PORT=9000 docker compose up -d
 ```
 
 To keep the site reachable only from the host itself, change the port mapping in
-`docker-compose.yml` to `"127.0.0.1:${PICHUNTER_PORT:-8080}:80"`.
+`docker-compose.yml` to `"127.0.0.1:${PICHUNTER_PORT:-8002}:80"`.
 
 Nothing in this project opens a port on the internet. As long as your router
 does not forward one, the instance is reachable inside your network only.
@@ -49,10 +49,10 @@ Paste one of these:
 ### A single match
 
 ```
-VfB Oberweimar - SV SCHOTT Jena II.zip
-└── VfB Oberweimar - SV SCHOTT Jena II/
-    ├── VfB Oberweimar - SV SCHOTT Jena II - 001.jpg
-    ├── VfB Oberweimar - SV SCHOTT Jena II - 002.jpg
+VfB Oberweimar vs SV SCHOTT Jena II.zip
+└── VfB Oberweimar vs SV SCHOTT Jena II/
+    ├── VfB Oberweimar vs SV SCHOTT Jena II - 001.jpg
+    ├── VfB Oberweimar vs SV SCHOTT Jena II - 002.jpg
     └── …
 ```
 
@@ -70,11 +70,11 @@ the file names stay short:
 
 ```
 Jan Vogt.zip
-├── 2023-08-19 FC Thüringen Jena - SV Rositz/
-│   ├── FC Thüringen Jena - SV Rositz - 001.jpg
+├── 2023-08-19 FC Thüringen Jena vs SV Rositz/
+│   ├── FC Thüringen Jena vs SV Rositz - 001.jpg
 │   └── …
-├── 2025-11-15 SV Blau-Weiß 90 Neustadt-Orla - FSV 1996 Preußen Bad Langensalza/
-└── 2026-07-11 VfB Oberweimar - SV SCHOTT Jena II/
+├── 2025-11-15 SV Blau-Weiß 90 Neustadt-Orla vs FSV 1996 Preußen Bad Langensalza/
+└── 2026-07-11 VfB Oberweimar vs SV SCHOTT Jena II/
 ```
 
 The season list is not part of the API, so the seasons are walked backwards from

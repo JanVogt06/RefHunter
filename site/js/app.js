@@ -69,6 +69,18 @@
   }
 
   /**
+   * Builds the archive name of a fixture. Team names may already contain a
+   * hyphen once a slash has been replaced, so the two sides are separated by a
+   * word instead.
+   *
+   * @param {{home: string, away: string}} names Team display names.
+   * @returns {string} Name safe to use as a folder and file prefix.
+   */
+  function fixtureName(names) {
+    return sanitize(`${names.home} vs ${names.away}`);
+  }
+
+  /**
    * Writes a message into the status line.
    *
    * @param {string} message Text to show, may be empty to clear the line.
@@ -161,7 +173,7 @@
       return { names, job: null };
     }
 
-    const base = sanitize(`${names.home} - ${names.away}`);
+    const base = fixtureName(names);
     return { names, job: { folder: base, fileBase: base, paths } };
   }
 
@@ -182,7 +194,7 @@
       return { names, job: null };
     }
 
-    const base = sanitize(`${names.home} - ${names.away}`);
+    const base = fixtureName(names);
     return { names, job: { folder: base, fileBase: base, paths } };
   }
 
@@ -228,7 +240,7 @@
           if (paths.length) {
             const detail = await Fupa.loadMatch(match.slug);
             const names = Fupa.teamNames(detail);
-            const base = sanitize(`${names.home} - ${names.away}`);
+            const base = fixtureName(names);
             const day = match.kickoff.slice(0, 10);
             jobs.push({
               order: match.kickoff,

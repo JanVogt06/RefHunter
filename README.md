@@ -40,6 +40,14 @@ update. Note that the `docker-compose.yml` in this repository additionally
 carries `build: .` for local development; on a machine without the source that
 key is useless and `--build` would fail, so leave it out there.
 
+Compose is not required at all — a plain container works too, with no file
+anywhere:
+
+```bash
+docker run -d --name pichunter --restart unless-stopped \
+  -p 8002:80 ghcr.io/janvogt06/pichunter:latest
+```
+
 ### From a checkout
 
 ```bash
@@ -140,6 +148,13 @@ The photos themselves are a different story: `image.fupa.net` sends
 three small JSON requests per match pass through nginx; the megabytes of photo
 data do not.
 
+nginx needs a DNS server to resolve `api.fupa.net`, and which one is correct
+depends on how the container is started: Docker's built-in resolver at
+`127.0.0.11` exists only on user-defined networks, which Compose creates but a
+plain `docker run` does not. The address is therefore not hardcoded — the image
+reads it from the container's own `/etc/resolv.conf` at startup, so the proxy
+works on either kind of network.
+
 The proxy accepts only the paths the app actually needs and nothing else, so it
 cannot be repurposed as a general fupa.net relay:
 
@@ -179,6 +194,7 @@ there is no proxy behind `/fupa/` then.
 | `site/js/zip.js` | Dependency-free store-only ZIP writer |
 | `site/js/app.js` | Interface logic |
 | `docker/default.conf` | nginx: static site plus the API proxy |
+| `docker/resolver.conf.template` | nginx resolver, filled in at container start |
 | `Dockerfile` | nginx image with the site baked in |
 | `docker-compose.yml` | Service, port and health check |
 | `.github/workflows/release.yml` | Image build and release on tag push |

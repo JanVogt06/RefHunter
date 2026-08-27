@@ -22,6 +22,9 @@
       + 'öffne die Seite über seinen Port, nicht als lokale Datei.',
     'api-error':
       'fupa.net hat einen Fehler gemeldet. Versuche es in ein paar Minuten noch einmal.',
+    'zip-too-large':
+      'Das Archiv würde die Grenzen des ZIP-Formats sprengen (4 GB oder 65.535 Dateien). '
+      + 'Lade einzelne Spiele statt des ganzen Profils.',
   };
 
   let current = null;
@@ -424,7 +427,13 @@
       progressLabel.textContent = `Fertig — ${formatCount(entries.length)} Fotos in `
         + `${jobs.length} ${jobs.length === 1 ? 'Ordner' : 'Ordnern'}, ${formatSize(archive.size)}`;
     } catch (error) {
-      setStatus('Mindestens ein Foto konnte nicht geladen werden.', 'download-failed');
+      const tooLarge = error && error.message === 'zip-too-large';
+      setStatus(
+        tooLarge
+          ? 'Das Archiv ist zu groß für das ZIP-Format.'
+          : 'Mindestens ein Foto konnte nicht geladen werden.',
+        tooLarge ? 'zip-too-large' : 'download-failed',
+      );
       progressLabel.textContent = '';
     } finally {
       downloadButton.disabled = false;

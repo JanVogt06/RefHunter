@@ -1,4 +1,7 @@
 const Zip = (() => {
+  const MAX_TOTAL_BYTES = 0xffffffff;
+  const MAX_ENTRIES = 0xffff;
+
   const CRC_TABLE = (() => {
     const table = new Uint32Array(256);
     for (let i = 0; i < 256; i += 1) {
@@ -86,6 +89,8 @@ const Zip = (() => {
    * @param {Array<{name: string, data: (Uint8Array|Blob), crc: (number|undefined), size: (number|undefined)}>} entries
    * @param {Date} [modified] Timestamp stored for every entry.
    * @returns {Promise<Blob>} The finished archive.
+   * @throws {Error} With message zip-too-large when the archive would exceed
+   *   the limits of the 32 bit ZIP format.
    */
   async function create(entries, modified) {
     const stamp = dosTimestamp(modified || new Date());
@@ -160,6 +165,10 @@ const Zip = (() => {
     });
 
     const centralSize = central.reduce((total, part) => total + part.length, 0);
+    if (records.length > MAX_ENTRIES || offset + centralSize > MAX_TOTAL_BYTES) {
+      throw new Error('zip-too-large');
+    }
+
     const end = new Uint8Array(22);
     writeUint(end, 0, 0x06054b50, 4);
     writeUint(end, 4, 0, 2);

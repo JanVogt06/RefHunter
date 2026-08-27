@@ -7,6 +7,18 @@ const Fupa = (() => {
   const EMPTY_SEASON_LIMIT = 3;
   const IMAGE_HOST = 'https://image.fupa.net/';
 
+  let throttleReporter = null;
+
+  /**
+   * Registers a callback that is told how long a throttled request has to wait,
+   * so the interface can say why it is standing still.
+   *
+   * @param {?function(number): void} callback Called with the delay in seconds.
+   */
+  function onThrottle(callback) {
+    throttleReporter = callback;
+  }
+
   class FupaError extends Error {
     /**
      * @param {string} message Message meant for display in the interface.
@@ -94,6 +106,9 @@ const Fupa = (() => {
           );
         }
         const delay = retryDelay(response);
+        if (throttleReporter) {
+          throttleReporter(Math.round(delay / 1000));
+        }
         await new Promise((resolve) => { setTimeout(resolve, delay); });
         continue;
       }
@@ -313,6 +328,7 @@ const Fupa = (() => {
 
   return {
     FupaError,
+    onThrottle,
     parseInput,
     loadMatch,
     loadStream,

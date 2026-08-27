@@ -540,6 +540,13 @@
     }
   }
 
+  Fupa.onThrottle((seconds) => {
+    setNotice(
+      `fupa.net erlaubt gerade keine weiteren Anfragen. Warte ${seconds} Sekunden `
+      + 'und mache dann automatisch weiter …',
+    );
+  });
+
   form.addEventListener('submit', onSearch);
   downloadButton.addEventListener('click', onDownload);
   input.addEventListener('input', resetResult);

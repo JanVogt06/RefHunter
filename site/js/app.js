@@ -87,6 +87,40 @@
   }
 
   /**
+   * Collects the metadata that gets stamped into every photo of a match. The
+   * photos arrive from fupa stripped of their capture time, so the kickoff and
+   * the venue are written in its place.
+   *
+   * @param {Object} match Match payload.
+   * @param {{home: string, away: string}} names Team display names.
+   * @returns {{dateTime: ?string, offset: ?string, date: ?Date, description: string,
+   *   gps: ?{lat: number, lon: number}}} Metadata for the archive.
+   */
+  function photoMeta(match, names) {
+    const kickoff = Fupa.parseKickoff(match && match.kickoff);
+    const place = Fupa.venue(match);
+
+    const parts = [`${names.home} vs ${names.away}`];
+    if (kickoff) {
+      parts.push(kickoff.day);
+    }
+    if (place && place.name) {
+      parts.push(place.name);
+    }
+    if (place && place.city && !place.name.includes(place.city)) {
+      parts.push(place.city);
+    }
+
+    return {
+      dateTime: kickoff ? kickoff.exif : null,
+      offset: kickoff ? kickoff.offset : null,
+      date: kickoff ? kickoff.date : null,
+      description: parts.join(', '),
+      gps: place ? place.gps : null,
+    };
+  }
+
+  /**
    * Writes a message into the status line.
    *
    * @param {string} message Text to show, may be empty to clear the line.
@@ -193,7 +227,10 @@
     }
 
     const base = fixtureName(names);
-    return { names, job: { folder: base, fileBase: base, paths } };
+    return {
+      names,
+      job: { folder: base, fileBase: base, paths, meta: photoMeta(match, names) },
+    };
   }
 
   /**
@@ -214,7 +251,10 @@
     }
 
     const base = fixtureName(names);
-    return { names, job: { folder: base, fileBase: base, paths } };
+    return {
+      names,
+      job: { folder: base, fileBase: base, paths, meta: photoMeta(match, names) },
+    };
   }
 
   /**
@@ -266,6 +306,7 @@
               folder: sanitize(day ? `${day} ${base}` : base),
               fileBase: base,
               paths,
+              meta: photoMeta(detail, names),
             });
           }
         }
@@ -302,9 +343,10 @@
    *
    * @param {string} url Image URL on this origin.
    * @param {number} [attempts] Number of tries, defaults to IMAGE_ATTEMPTS.
+   * @param {Object} [meta] Metadata to stamp into the photo.
    * @returns {Promise<{blob: Blob, crc: number, size: number}>} Image payload.
    */
-  async function fetchImage(url, attempts) {
+  async function fetchImage(url, attempts, meta) {
     const budget = attempts || IMAGE_ATTEMPTS;
     let lastError = null;
 
@@ -328,7 +370,8 @@
           throw new Error(`Status ${response.status}`);
         }
 
-        const bytes = new Uint8Array(await response.arrayBuffer());
+        const raw = new Uint8Array(await response.arrayBuffer());
+        const bytes = meta ? Exif.apply(raw, meta) : raw;
         return { blob: new Blob([bytes]), crc: Zip.crc32(bytes), size: bytes.length };
       } catch (error) {
         lastError = error;
@@ -457,6 +500,7 @@
       url: Fupa.imageUrl(path, CONFIG.imageVariant),
       name: `${job.folder}/${job.fileBase} - ${String(index + 1).padStart(3, '0')}`
         + `.${CONFIG.fileExtension}`,
+      meta: job.meta || null,
     })));
 
     downloadButton.disabled = true;
@@ -477,8 +521,14 @@
     };
 
     const load = async (target, index, attempts) => {
-      const { blob, crc, size } = await fetchImage(target.url, attempts);
-      entries[index] = { name: target.name, data: blob, crc, size };
+      const { blob, crc, size } = await fetchImage(target.url, attempts, target.meta);
+      entries[index] = {
+        name: target.name,
+        data: blob,
+        crc,
+        size,
+        modified: (target.meta && target.meta.date) || undefined,
+      };
       bytes += size;
     };
 

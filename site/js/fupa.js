@@ -315,6 +315,54 @@ const Fupa = (() => {
   }
 
   /**
+   * Splits a kickoff timestamp into the pieces the archive needs. The literal
+   * wall clock is taken from the string so the result does not depend on the
+   * time zone the browser happens to run in.
+   *
+   * @param {string} kickoff Timestamp such as 2025-11-15T14:00:00+01:00.
+   * @returns {?{exif: string, offset: ?string, date: Date, day: string}} Parsed parts.
+   */
+  function parseKickoff(kickoff) {
+    const parts = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})([+-]\d{2}:\d{2})?/
+      .exec(String(kickoff || ''));
+    if (!parts) {
+      return null;
+    }
+
+    const [, year, month, day, hour, minute, second, offset] = parts;
+    return {
+      exif: `${year}:${month}:${day} ${hour}:${minute}:${second}`,
+      offset: offset || null,
+      date: new Date(
+        Number(year), Number(month) - 1, Number(day),
+        Number(hour), Number(minute), Number(second),
+      ),
+      day: `${day}.${month}.${year}`,
+    };
+  }
+
+  /**
+   * Reads the venue of a match, keeping only the parts that are actually set.
+   *
+   * @param {Object} match Match payload.
+   * @returns {?{name: string, city: string, gps: ?{lat: number, lon: number}}} Venue.
+   */
+  function venue(match) {
+    const place = match && match.venue;
+    if (!place) {
+      return null;
+    }
+
+    const lat = Number(place.lat);
+    const lon = Number(place.long);
+    return {
+      name: String(place.name || '').trim(),
+      city: String(place.city || '').trim(),
+      gps: Number.isFinite(lat) && Number.isFinite(lon) && (lat || lon) ? { lat, lon } : null,
+    };
+  }
+
+  /**
    * Reads the home and away team names of a match, falling back to the names
    * nested inside a gallery payload.
    *
@@ -344,5 +392,7 @@ const Fupa = (() => {
     photoPaths,
     imageUrl,
     teamNames,
+    parseKickoff,
+    venue,
   };
 })();

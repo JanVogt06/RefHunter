@@ -140,8 +140,10 @@ const Exif = (() => {
       count: 1,
       data: uint(meta.orientation || 1, 2),
     });
-    const dateTime = ascii(meta.dateTime);
-    zeroth.push({ tag: 0x0132, type: TYPE_ASCII, count: dateTime.length, data: dateTime });
+    if (meta.dateTime) {
+      const value = ascii(meta.dateTime);
+      zeroth.push({ tag: 0x0132, type: TYPE_ASCII, count: value.length, data: value });
+    }
     zeroth.push({ tag: 0x8769, type: TYPE_LONG, count: 1, data: uint(0, 4) });
     if (meta.gps) {
       zeroth.push({ tag: 0x8825, type: TYPE_LONG, count: 1, data: uint(0, 4) });
@@ -154,10 +156,13 @@ const Exif = (() => {
         count: 4,
         data: new Uint8Array([0x30, 0x32, 0x33, 0x32]),
       },
-      { tag: 0x9003, type: TYPE_ASCII, count: dateTime.length, data: ascii(meta.dateTime) },
-      { tag: 0x9004, type: TYPE_ASCII, count: dateTime.length, data: ascii(meta.dateTime) },
     ];
-    if (meta.offset) {
+    if (meta.dateTime) {
+      const value = ascii(meta.dateTime);
+      exif.push({ tag: 0x9003, type: TYPE_ASCII, count: value.length, data: value });
+      exif.push({ tag: 0x9004, type: TYPE_ASCII, count: value.length, data: ascii(meta.dateTime) });
+    }
+    if (meta.dateTime && meta.offset) {
       const value = ascii(meta.offset);
       exif.push({ tag: 0x9010, type: TYPE_ASCII, count: value.length, data: ascii(meta.offset) });
       exif.push({ tag: 0x9011, type: TYPE_ASCII, count: value.length, data: ascii(meta.offset) });

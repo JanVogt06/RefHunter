@@ -86,14 +86,14 @@ const Zip = (() => {
    * be byte arrays or blobs; passing a blob together with its precomputed crc
    * keeps the archive out of the JavaScript heap.
    *
-   * @param {Array<{name: string, data: (Uint8Array|Blob), crc: (number|undefined), size: (number|undefined)}>} entries
-   * @param {Date} [modified] Timestamp stored for every entry.
+   * @param {Array<{name: string, data: (Uint8Array|Blob), crc: (number|undefined), size: (number|undefined), modified: (Date|undefined)}>} entries
+   * @param {Date} [modified] Timestamp for entries that do not carry their own.
    * @returns {Promise<Blob>} The finished archive.
    * @throws {Error} With message zip-too-large when the archive would exceed
    *   the limits of the 32 bit ZIP format.
    */
   async function create(entries, modified) {
-    const stamp = dosTimestamp(modified || new Date());
+    const fallback = dosTimestamp(modified || new Date());
     const encoder = new TextEncoder();
     const records = [];
     const seenDirectories = new Set();
@@ -107,14 +107,24 @@ const Zip = (() => {
         if (!seenDirectories.has(prefix)) {
           seenDirectories.add(prefix);
           records.push({
-            name: prefix, data: new Uint8Array(0), size: 0, crc: 0, directory: true,
+            name: prefix,
+            data: new Uint8Array(0),
+            size: 0,
+            crc: 0,
+            stamp: entry.modified ? dosTimestamp(entry.modified) : fallback,
+            directory: true,
           });
         }
       });
 
       const { size, crc } = await describe(entry);
       records.push({
-        name: entry.name, data: entry.data, size, crc, directory: false,
+        name: entry.name,
+        data: entry.data,
+        size,
+        crc,
+        stamp: entry.modified ? dosTimestamp(entry.modified) : fallback,
+        directory: false,
       });
     }
 
@@ -130,8 +140,8 @@ const Zip = (() => {
       writeUint(header, 4, 20, 2);
       writeUint(header, 6, 0x0800, 2);
       writeUint(header, 8, 0, 2);
-      writeUint(header, 10, stamp.time, 2);
-      writeUint(header, 12, stamp.date, 2);
+      writeUint(header, 10, record.stamp.time, 2);
+      writeUint(header, 12, record.stamp.date, 2);
       writeUint(header, 14, checksum, 4);
       writeUint(header, 18, record.size, 4);
       writeUint(header, 22, record.size, 4);
@@ -146,8 +156,8 @@ const Zip = (() => {
       writeUint(entryHeader, 6, 20, 2);
       writeUint(entryHeader, 8, 0x0800, 2);
       writeUint(entryHeader, 10, 0, 2);
-      writeUint(entryHeader, 12, stamp.time, 2);
-      writeUint(entryHeader, 14, stamp.date, 2);
+      writeUint(entryHeader, 12, record.stamp.time, 2);
+      writeUint(entryHeader, 14, record.stamp.date, 2);
       writeUint(entryHeader, 16, checksum, 4);
       writeUint(entryHeader, 20, record.size, 4);
       writeUint(entryHeader, 24, record.size, 4);

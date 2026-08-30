@@ -126,6 +126,29 @@ Photos are downloaded at `1920xauto` — 1920 pixels wide with the original
 aspect ratio preserved. That is the largest variant fupa.net offers; the
 photographers' original files are not publicly available.
 
+### Metadata
+
+fupa's resizer strips the photos down to orientation, resolution and colour
+space — there is no capture time left in them, so a photo library falls back to
+whenever you happened to download the file. PicHunter therefore writes the match
+data into every photo before archiving it:
+
+| Field | Value |
+| --- | --- |
+| `DateTimeOriginal`, `DateTimeDigitized`, `DateTime` | kickoff, local wall clock |
+| `OffsetTime*` | the kickoff's UTC offset, `+01:00` or `+02:00` |
+| `ImageDescription` | fixture, date, venue and city |
+| GPS latitude and longitude | the venue's coordinates |
+| ZIP entry timestamp | kickoff, so the extracted files carry it too |
+
+Every photo of a match gets the same kickoff timestamp. The existing
+`Orientation` tag is carried over, so portrait photos stay upright, and the ICC
+profile is left untouched.
+
+The venue is not always filled in — in a sample of 40 matches, 29 had one, and
+whenever a venue exists its coordinates do too. Photos of a match without a
+venue simply get no GPS tags.
+
 Only three small JSON requests per match pass through the proxy; the photos
 themselves are fetched directly by the browser.
 
@@ -204,6 +227,7 @@ there is no proxy behind `/fupa/` then.
 | `site/js/config.js` | API and image routes, image variant, parallel downloads and scans |
 | `site/js/fupa.js` | fupa.net API client and link parsing |
 | `site/js/zip.js` | Dependency-free store-only ZIP writer |
+| `site/js/exif.js` | Dependency-free EXIF writer |
 | `site/js/app.js` | Interface logic |
 | `docker/default.conf` | nginx: static site plus the API proxy |
 | `docker/resolver.conf.template` | nginx resolver, filled in at container start |

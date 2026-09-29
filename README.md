@@ -90,7 +90,7 @@ file next to `docker-compose.yml`:
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PICHUNTER_PORT` | `8002` | Port on the host |
-| `PICHUNTER_PHOTOS_DIR` | `./photos` | Host folder the nightly schedules write into |
+| `PICHUNTER_PHOTOS_DIR` | `./photos` | Host folder mounted as `/photos` for the nightly schedules |
 | `PICHUNTER_CONFIG_DIR` | `./config` | Host folder holding the schedules |
 | `TZ` | `Europe/Berlin` | Time zone the schedule times refer to |
 | `PUID`, `PGID` | `0` | User and group the photos are written as |
@@ -98,12 +98,32 @@ file next to `docker-compose.yml`:
 For example, on a NAS:
 
 ```bash
-PICHUNTER_PHOTOS_DIR=/volume1/Fotos/fupa PUID=1026 PGID=100 docker compose up -d
+PICHUNTER_PHOTOS_DIR=/volume1/Fotos/fupa PUID=1000 PGID=10 docker compose up -d
 ```
 
 With the defaults the photos belong to root. Set `PUID` and `PGID` to your own
 user (`id -u`, `id -g`) so you can move or delete them without `sudo`; that
-user needs write access to the photo folder.
+user needs write access to every photo folder. If the host folder does not exist
+yet, Docker creates it owned by root, so create it yourself first.
+
+### Several photo folders
+
+A schedule can write into any folder mounted into the container, so completely
+different places on the host work side by side. Mount as many as you like, under
+any path except `/config`:
+
+```yaml
+    volumes:
+      - /volume1/Bilder/Jan/Schiedsrichter/Fupa:/photos-jan
+      - /volume1/Bilder/Maik/Schiedsrichter/Fupa:/photos-maik
+      - ./config:/config
+```
+
+The service reads the container's mount table and offers exactly these folders
+as **Ablageort** in the schedule form. Nothing outside of them is written: a
+folder that is not mounted is refused, both when saving a schedule and when it
+runs, because anything written there would live inside the container and vanish
+with the next update.
 
 Nothing in this project opens a port on the internet. As long as your router
 does not forward one, the instance is reachable inside your network only.
@@ -191,17 +211,18 @@ venue simply get no GPS tags.
 ## Nightly schedules
 
 The **Automatik** tab manages the schedules. Each one names a referee profile, a
-time of day and a target folder below the photo folder. Leave the folder empty
-to use the referee's name. A profile found on the **Download** tab can be handed
-over with **Jede Nacht holen**.
+time of day, one of the mounted photo folders and optionally a subfolder in it.
+Without a subfolder the match folders land directly in the mounted folder. A
+profile found on the **Download** tab can be handed over with **Jede Nacht
+holen**.
 
 At the set time the container itself does the work — no browser needs to be
 open. It walks every season and every match of the profile, exactly as the
 manual download does, and writes the photos in the same layout:
 
 ```
-photos/
-└── Jan Vogt/
+/volume1/Bilder/Jan/Schiedsrichter/Fupa/      mounted as /photos-jan
+└── Saison 2026/                              optional subfolder
     ├── .pichunter.json
     ├── 2023-08-19 FC Thüringen Jena vs SV Rositz/
     │   ├── FC Thüringen Jena vs SV Rositz - 001.jpg
@@ -310,8 +331,11 @@ The service also runs on its own, which is handy for trying the sync without a
 container:
 
 ```bash
-PICHUNTER_PHOTOS=./photos PICHUNTER_CONFIG=./config node server/index.js
+PICHUNTER_TARGETS=./photos PICHUNTER_CONFIG=./config node server/index.js
 ```
+
+`PICHUNTER_TARGETS` takes a comma separated list of folders and replaces the
+mount detection, which only works on Linux.
 
 ## Layout
 
@@ -332,6 +356,7 @@ PICHUNTER_PHOTOS=./photos PICHUNTER_CONFIG=./config node server/index.js
 | `server/scheduler.js` | Fires schedules at their time and queues the runs |
 | `server/sync.js` | Brings a folder up to date with a profile |
 | `server/store.js` | Keeps the schedules in the config volume |
+| `server/targets.js` | Finds the photo folders mounted into the container |
 | `server/shared.js` | Loads the page scripts into Node |
 | `docker/default.conf` | nginx: static site, fupa proxy and the service |
 | `docker/resolver.conf.template` | nginx resolver, filled in at container start |

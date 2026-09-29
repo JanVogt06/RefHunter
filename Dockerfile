@@ -4,7 +4,6 @@ RUN apk add --no-cache nodejs tini tzdata su-exec
 
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     TZ=Europe/Berlin \
-    PICHUNTER_PHOTOS=/photos \
     PICHUNTER_CONFIG=/config \
     PICHUNTER_SITE=/usr/share/nginx/html
 

@@ -4,7 +4,7 @@ set -e
 PUID="${PUID:-0}"
 PGID="${PGID:-0}"
 
-mkdir -p "$PICHUNTER_PHOTOS" "$PICHUNTER_CONFIG"
+mkdir -p "$PICHUNTER_CONFIG"
 if [ "$PUID" != "0" ]; then
   chown -R "$PUID:$PGID" "$PICHUNTER_CONFIG"
 fi

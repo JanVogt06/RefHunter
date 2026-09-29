@@ -5,6 +5,10 @@ match link, get a folder named after the fixture with the photos numbered
 inside it — no logos, no page furniture, just the match photos at the highest
 resolution fupa.net serves.
 
+Referee profiles can also be put on a schedule: every night at a time you pick,
+PicHunter walks the whole profile and fills a folder on the server with whatever
+is still missing there — including photos fupa added to old matches later.
+
 Self-hosted: one container, no accounts, no third-party services, no build step.
 
 ## Quick start
@@ -22,8 +26,15 @@ services:
     restart: unless-stopped
     ports:
       - "${PICHUNTER_PORT:-8002}:80"
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      PUID: ${PUID:-0}
+      PGID: ${PGID:-0}
+    volumes:
+      - ${PICHUNTER_PHOTOS_DIR:-./photos}:/photos
+      - ${PICHUNTER_CONFIG_DIR:-./config}:/config
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -45,8 +56,13 @@ anywhere:
 
 ```bash
 docker run -d --name pichunter --restart unless-stopped \
-  -p 8002:80 ghcr.io/janvogt06/pichunter:latest
+  -p 8002:80 -e TZ=Europe/Berlin \
+  -v "$PWD/photos:/photos" -v "$PWD/config:/config" \
+  ghcr.io/janvogt06/pichunter:latest
 ```
+
+The two volumes only matter for the nightly schedules; the manual ZIP download
+works without them.
 
 ### From a checkout
 
@@ -65,6 +81,29 @@ PICHUNTER_PORT=9000 docker compose up -d
 
 To keep the site reachable only from the host itself, change the port mapping in
 `docker-compose.yml` to `"127.0.0.1:${PICHUNTER_PORT:-8002}:80"`.
+
+### Settings
+
+Everything is set through environment variables, either inline or in a `.env`
+file next to `docker-compose.yml`:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PICHUNTER_PORT` | `8002` | Port on the host |
+| `PICHUNTER_PHOTOS_DIR` | `./photos` | Host folder the nightly schedules write into |
+| `PICHUNTER_CONFIG_DIR` | `./config` | Host folder holding the schedules |
+| `TZ` | `Europe/Berlin` | Time zone the schedule times refer to |
+| `PUID`, `PGID` | `0` | User and group the photos are written as |
+
+For example, on a NAS:
+
+```bash
+PICHUNTER_PHOTOS_DIR=/volume1/Fotos/fupa PUID=1026 PGID=100 docker compose up -d
+```
+
+With the defaults the photos belong to root. Set `PUID` and `PGID` to your own
+user (`id -u`, `id -g`) so you can move or delete them without `sudo`; that
+user needs write access to the photo folder.
 
 Nothing in this project opens a port on the internet. As long as your router
 does not forward one, the instance is reachable inside your network only.
@@ -149,15 +188,64 @@ The venue is not always filled in — in a sample of 40 matches, 29 had one, and
 whenever a venue exists its coordinates do too. Photos of a match without a
 venue simply get no GPS tags.
 
-Only three small JSON requests per match pass through the proxy; the photos
-themselves are fetched directly by the browser.
+## Nightly schedules
+
+The **Automatik** tab manages the schedules. Each one names a referee profile, a
+time of day and a target folder below the photo folder. Leave the folder empty
+to use the referee's name. A profile found on the **Download** tab can be handed
+over with **Jede Nacht holen**.
+
+At the set time the container itself does the work — no browser needs to be
+open. It walks every season and every match of the profile, exactly as the
+manual download does, and writes the photos in the same layout:
+
+```
+photos/
+└── Jan Vogt/
+    ├── .pichunter.json
+    ├── 2023-08-19 FC Thüringen Jena vs SV Rositz/
+    │   ├── FC Thüringen Jena vs SV Rositz - 001.jpg
+    │   └── …
+    └── 2026-07-11 VfB Oberweimar vs SV SCHOTT Jena II/
+```
+
+Every run checks **all** matches again, not just recent ones, because fupa adds
+galleries to old matches as well. Only photos whose file is missing are
+downloaded, so a night without new photos costs the scan and nothing else.
+
+`.pichunter.json` remembers which fupa photo lives in which file. That keeps the
+numbering stable: a photo added to a match you already have gets the next free
+number instead of shifting the existing files, and the folder name of a match is
+kept even if fupa later renames a team. Delete a photo and it comes back on the
+next run; to stop that, pause or delete the schedule. Changing the target folder
+of a schedule starts a fresh copy there.
+
+A folder extracted from an earlier ZIP can be used as a starting point: put the
+match folders into the target folder and the first run adopts the files already
+there instead of downloading them again.
+
+Runs are queued and handled one after another, so several profiles at the same
+time never hit fupa in parallel. When fupa throttles, a nightly run waits and
+retries far more patiently than the page does. Photos that still fail are simply
+picked up by the next run; the card of the schedule shows the outcome of the last
+runs. **Jetzt holen** starts a run immediately, and a run in progress can be
+cancelled without leaving half-written files behind. A run missed because the
+container was down is not caught up; the next one happens the following night.
 
 ## How it works
 
-The container runs nginx, which does two things:
+The container runs nginx, which does three things:
 
 - serves the static page from `site/`
 - reverse-proxies `/fupa/…` to `https://api.fupa.net/…`
+- forwards `/api/…` to a small Node.js service inside the same container
+
+The service holds the schedules and runs them. It has no dependencies beyond
+Node itself and does not duplicate the page logic: it loads the page's own
+`fupa.js`, `exif.js` and `collect.js` into its global scope the same way the
+browser does, so a nightly photo carries exactly the same metadata as one from a
+ZIP. It talks to fupa directly, since a server is not subject to CORS. It listens
+on `127.0.0.1` only; nginx is the one door in.
 
 That second part is what makes the whole thing work. Browsers only let
 JavaScript read a cross-origin response if the other origin allows it via
@@ -208,8 +296,8 @@ and creates a GitHub release with generated notes.
 
 ## Development
 
-The site is baked into the image, so rebuild after editing anything under
-`site/`:
+The site and the service are baked into the image, so rebuild after editing
+anything under `site/` or `server/`:
 
 ```bash
 docker compose up -d --build
@@ -217,6 +305,13 @@ docker compose up -d --build
 
 Opening `site/index.html` via `file://` shows the page but every search fails —
 there is no proxy behind `/fupa/` then.
+
+The service also runs on its own, which is handy for trying the sync without a
+container:
+
+```bash
+PICHUNTER_PHOTOS=./photos PICHUNTER_CONFIG=./config node server/index.js
+```
 
 ## Layout
 
@@ -226,16 +321,27 @@ there is no proxy behind `/fupa/` then.
 | `site/css/styles.css` | Styling, light and dark |
 | `site/js/config.js` | API and image routes, image variant, parallel downloads and scans |
 | `site/js/fupa.js` | fupa.net API client and link parsing |
+| `site/js/collect.js` | Turns matches, galleries and profiles into photo jobs; shared with the service |
 | `site/js/zip.js` | Dependency-free store-only ZIP writer |
 | `site/js/exif.js` | Dependency-free EXIF writer |
-| `site/js/app.js` | Interface logic |
-| `docker/default.conf` | nginx: static site plus the API proxy |
+| `site/js/format.js` | Number, size and date formatting |
+| `site/js/nav.js` | Switching between the Download and Automatik tabs |
+| `site/js/app.js` | Download tab |
+| `site/js/schedules.js` | Automatik tab |
+| `server/index.js` | Schedule API |
+| `server/scheduler.js` | Fires schedules at their time and queues the runs |
+| `server/sync.js` | Brings a folder up to date with a profile |
+| `server/store.js` | Keeps the schedules in the config volume |
+| `server/shared.js` | Loads the page scripts into Node |
+| `docker/default.conf` | nginx: static site, fupa proxy and the service |
 | `docker/resolver.conf.template` | nginx resolver, filled in at container start |
-| `Dockerfile` | nginx image with the site baked in |
-| `docker-compose.yml` | Service, port and health check |
+| `docker/start.sh` | Starts the service next to nginx and restarts it if it dies |
+| `Dockerfile` | nginx and Node image with site and service baked in |
+| `docker-compose.yml` | Service, port, volumes and health check |
 | `.github/workflows/release.yml` | Image build and release on tag push |
 
-No JavaScript dependencies, no CDN, no build tooling.
+No JavaScript dependencies, no CDN, no build tooling — on the server side
+neither.
 
 ## Note on rights
 

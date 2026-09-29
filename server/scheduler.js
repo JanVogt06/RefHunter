@@ -5,20 +5,54 @@ const TICK_MS = 15000;
 const HISTORY_LIMIT = 10;
 
 /**
- * Resolves a folder given relative to the photo root and refuses anything that
- * would end up outside of it.
+ * Resolves a folder given relative to a target and refuses anything that would
+ * end up outside of it. An empty folder stands for the target itself.
  *
- * @param {string} root Photo root inside the container.
- * @param {string} folder Folder relative to the root.
- * @returns {?string} Absolute path, or null when the folder escapes the root.
+ * @param {string} root Target folder inside the container.
+ * @param {string} folder Folder relative to the target.
+ * @returns {?string} Absolute path, or null when the folder escapes the target.
  */
 function resolveFolder(root, folder) {
   const target = path.resolve(root, String(folder || '').replace(/^[/\\]+/, ''));
   const relative = path.relative(root, target);
-  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+  if (relative.startsWith('..') || path.isAbsolute(relative)) {
     return null;
   }
   return target;
+}
+
+/**
+ * Joins the target and the folder of a schedule for display.
+ *
+ * @param {{target: string, folder: string}} schedule The schedule.
+ * @returns {string} Absolute path inside the container.
+ */
+function location(schedule) {
+  return schedule.folder ? `${schedule.target}/${schedule.folder}` : schedule.target;
+}
+
+/**
+ * Turns a file system error into a message that says what to fix.
+ *
+ * @param {Error} error Error thrown by a run.
+ * @returns {string} Message for the history of the schedule.
+ */
+function explain(error) {
+  const where = error.path ? path.dirname(error.path) : 'dem Zielordner';
+  if (error.code === 'EACCES' || error.code === 'EPERM') {
+    const user = typeof process.getuid === 'function'
+      ? ` als Benutzer ${process.getuid()}:${process.getgid()}`
+      : '';
+    return `Keine Schreibrechte in ${where}${user}. PUID und PGID in der docker-compose.yml `
+      + 'müssen zu einem Benutzer passen, der dort schreiben darf.';
+  }
+  if (error.code === 'EROFS') {
+    return `${where} ist schreibgeschützt eingebunden.`;
+  }
+  if (error.code === 'ENOSPC') {
+    return `In ${where} ist kein Platz mehr frei.`;
+  }
+  return error.message;
 }
 
 /**
@@ -61,13 +95,14 @@ function outcome(summary) {
  */
 class Scheduler {
   /**
-   * @param {{store: Object, site: Object, photosRoot: string,
-   *   log: function(string): void}} options Collaborators.
+   * @param {{store: Object, site: Object, targets: function(): Array<string>,
+   *   log: function(string): void}} options Collaborators, targets lists the
+   *   folders mounted into the container.
    */
   constructor(options) {
     this.store = options.store;
     this.site = options.site;
-    this.photosRoot = options.photosRoot;
+    this.targets = options.targets;
     this.log = options.log;
     this.next = new Map();
     this.queue = [];
@@ -204,13 +239,17 @@ class Scheduler {
       progress: { stage: 'profile', name: schedule.name },
       throttledUntil: null,
     };
-    this.log(`Starte ${schedule.name} nach ${schedule.folder} (${item.trigger})`);
+    this.log(`Starte ${schedule.name} nach ${location(schedule)} (${item.trigger})`);
 
     let entry;
     try {
-      const root = resolveFolder(this.photosRoot, schedule.folder);
+      if (!this.targets().includes(schedule.target)) {
+        throw new Error(`Der Ablageort ${schedule.target} ist im Container nicht eingebunden. `
+          + 'Binde ihn in der docker-compose.yml ein oder wähle einen anderen.');
+      }
+      const root = resolveFolder(schedule.target, schedule.folder);
       if (!root) {
-        throw new Error('Der Zielordner liegt außerhalb des Foto-Verzeichnisses.');
+        throw new Error('Der Zielordner liegt außerhalb des Ablageorts.');
       }
       const summary = await syncReferee(this.site, {
         slug: schedule.slug,
@@ -228,10 +267,10 @@ class Scheduler {
       const cancelled = this.controller.signal.aborted;
       entry = {
         status: cancelled ? 'cancelled' : 'error',
-        message: cancelled ? null : error.message,
+        message: cancelled ? null : explain(error),
       };
       this.log(`${cancelled ? 'Abgebrochen' : 'Fehler bei'} ${schedule.name}`
-        + `${cancelled ? '' : `: ${error.message}`}`);
+        + `${cancelled ? '' : `: ${entry.message}`}`);
     }
 
     const run = {
@@ -272,4 +311,4 @@ class Scheduler {
   }
 }
 
-module.exports = { Scheduler, resolveFolder, nextOccurrence };
+module.exports = { Scheduler, resolveFolder, location, nextOccurrence };

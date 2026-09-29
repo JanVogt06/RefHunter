@@ -6,8 +6,15 @@ services:
     restart: unless-stopped
     ports:
       - "${PICHUNTER_PORT:-8002}:80"
+    environment:
+      TZ: ${TZ:-Europe/Berlin}
+      PUID: ${PUID:-0}
+      PGID: ${PGID:-0}
+    volumes:
+      - ${PICHUNTER_PHOTOS_DIR:-./photos}:/photos
+      - ${PICHUNTER_CONFIG_DIR:-./config}:/config
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/healthz"]
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3

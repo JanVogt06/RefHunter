@@ -5,4 +5,5 @@ const CONFIG = {
   fileExtension: 'jpg',
   concurrency: 5,
   scanConcurrency: 3,
+  rateLimitRetries: 2,
 };

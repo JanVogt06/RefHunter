@@ -1,7 +1,6 @@
 const Fupa = (() => {
   const GALLERY_STREAM_TYPE = 'galerie';
   const SEASON_FLOOR = 2005;
-  const RATE_LIMIT_RETRIES = 2;
   const RATE_LIMIT_FALLBACK_MS = 5000;
   const RATE_LIMIT_CAP_MS = 60000;
   const EMPTY_SEASON_LIMIT = 3;
@@ -85,9 +84,12 @@ const Fupa = (() => {
    * this page, waiting and repeating while fupa throttles the request.
    *
    * @param {string} path API path relative to the fupa API root.
+   * @param {number} [retries] How often to wait out throttling, defaults to
+   *   CONFIG.rateLimitRetries.
    * @returns {Promise<Object|Array>} Parsed JSON payload.
    */
-  async function request(path) {
+  async function request(path, retries) {
+    const budget = retries === undefined ? CONFIG.rateLimitRetries : retries;
     for (let attempt = 0; ; attempt += 1) {
       let response;
       try {
@@ -99,7 +101,7 @@ const Fupa = (() => {
       }
 
       if (response.status === 429) {
-        if (attempt >= RATE_LIMIT_RETRIES) {
+        if (attempt >= budget) {
           throw new FupaError(
             'fupa.net bremst die Anfragen gerade aus.',
             'rate-limited',
@@ -233,10 +235,11 @@ const Fupa = (() => {
    * Loads the profile of a referee.
    *
    * @param {string} slug Referee slug taken from the fupa.net URL.
+   * @param {number} [retries] How often to wait out throttling.
    * @returns {Promise<Object>} Referee payload.
    */
-  function loadReferee(slug) {
-    return request(`v1/referees/${encodeURIComponent(slug)}`);
+  function loadReferee(slug, retries) {
+    return request(`v1/referees/${encodeURIComponent(slug)}`, retries);
   }
 
   /**

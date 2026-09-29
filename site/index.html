@@ -4,51 +4,204 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>PicHunter – Spielfotos von fupa.net</title>
-  <meta name="description" content="Lädt alle Fotos eines fupa.net-Spiels als ZIP herunter.">
+  <meta name="description" content="Lädt alle Fotos eines fupa.net-Spiels oder Schiedsrichterprofils als ZIP herunter und hält einen Ordner jede Nacht aktuell.">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2300a0e2'/%3E%3Cpath d='M9 12.5h2.6l1.6-2.5h5.6l1.6 2.5H23a1.5 1.5 0 0 1 1.5 1.5v7.5A1.5 1.5 0 0 1 23 23H9a1.5 1.5 0 0 1-1.5-1.5V14A1.5 1.5 0 0 1 9 12.5Z' fill='none' stroke='white' stroke-width='1.8' stroke-linejoin='round'/%3E%3Ccircle cx='16' cy='17.5' r='3' fill='none' stroke='white' stroke-width='1.8'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
+  <svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M4.5 7.5h2.7l1.6-2.5h6.4l1.6 2.5h2.7A1.5 1.5 0 0 1 21 9v9.5a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 18.5V9a1.5 1.5 0 0 1 1.5-1.5Z"/><circle cx="12" cy="13.5" r="3.5"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M19.5 14.5A7.5 7.5 0 0 1 9.5 4.5a7.5 7.5 0 1 0 10 10Z"/></symbol>
+    <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.4-4.4"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v9a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18Z"/></symbol>
+    <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="4" y="5.5" width="16" height="14.5" rx="1.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5Z"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="1.5"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M14.5 5.5l4 4M4.5 19.5l1-4.5L15.8 4.7a1.4 1.4 0 0 1 2 0l1.5 1.5a1.4 1.4 0 0 1 0 2L9 18.5Z"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4.5h5.5V10M19.5 4.5 11 13M17 14v4.5a1 1 0 0 1-1 1H5.5a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1H10"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4 2.8 19.5h18.4Z"/><path d="M12 10v4.5M12 17.2v.1"/></symbol>
+    <symbol id="i-whistle" viewBox="0 0 24 24"><circle cx="9" cy="14.5" r="5"/><path d="M12.5 11 20 7.5V11l-5 2.2M5 6.5l1.5 2M9 4.5v2.5M13 5.5l-1 2"/></symbol>
+    <symbol id="i-ball" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m12 8 3.3 2.4-1.3 3.9h-4l-1.3-3.9Z"/><path d="M12 8V3.5M15.3 10.4l4.2-1.5M14 14.3l2.6 3.6M10 14.3l-2.6 3.6M8.7 10.4 4.5 8.9"/></symbol>
+    <symbol id="i-images" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="14" height="11" rx="1.5"/><path d="M7 19.5h12a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="m3.5 14 4-3.5 3.5 3 2.5-2 4 3.5"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#download">
+        <span class="brand-mark"><svg class="icon"><use href="#i-camera"/></svg></span>
+        <span class="brand-text">
+          <span class="brand-name">PicHunter</span>
+          <span class="brand-sub">Spielfotos von fupa.net</span>
+        </span>
+      </a>
+      <nav class="tabs" role="tablist" aria-label="Bereiche">
+        <a id="tab-download" class="tab" href="#download" role="tab" aria-controls="view-download">
+          <svg class="icon"><use href="#i-download"/></svg>
+          <span>Download</span>
+        </a>
+        <a id="tab-auto" class="tab" href="#automatik" role="tab" aria-controls="view-auto">
+          <svg class="icon"><use href="#i-moon"/></svg>
+          <span>Automatik</span>
+          <span id="tab-auto-pulse" class="tab-pulse" hidden title="Ein Abgleich läuft gerade"></span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
   <main class="shell">
-    <header class="masthead">
-      <h1>PicHunter</h1>
-      <p class="tagline">Alle Fotos eines fupa.net-Spiels oder Schiedsrichterprofils als ZIP</p>
-    </header>
-
-    <form id="search-form" class="search" autocomplete="off">
-      <label class="field">
-        <span class="field-label">Link zum Spiel oder Schiedsrichterprofil</span>
-        <input
-          id="link-input"
-          class="field-input"
-          type="text"
-          name="link"
-          placeholder="https://www.fupa.net/match/… oder /referee/…"
-          spellcheck="false"
-          required
-        >
-      </label>
-      <button id="search-button" class="button button-primary" type="submit">Fotos suchen</button>
-    </form>
-
-    <p id="status" class="status" role="status" aria-live="polite"></p>
-
-    <section id="result" class="result" hidden>
-      <div class="result-head">
-        <h2 id="result-title" class="result-title"></h2>
-        <p id="result-meta" class="result-meta"></p>
+    <section id="view-download" class="view" role="tabpanel" aria-labelledby="tab-download">
+      <div class="intro">
+        <h1>Alle Fotos auf einmal</h1>
+        <p>Link zu einem Spiel, einer Galerie oder einem Schiedsrichterprofil einfügen –
+          PicHunter sammelt die Fotos in höchster Auflösung, schreibt Anstoßzeit und
+          Spielort hinein und packt alles in ein ZIP.</p>
       </div>
 
-      <div id="preview" class="preview"></div>
-
-      <div class="result-actions">
-        <button id="download-button" class="button button-primary" type="button">
-          ZIP herunterladen
+      <form id="search-form" class="card search" autocomplete="off">
+        <label class="field search-field">
+          <span class="field-label">Link zum Spiel oder Schiedsrichterprofil</span>
+          <span class="input-wrap">
+            <svg class="icon input-icon"><use href="#i-link"/></svg>
+            <input
+              id="link-input"
+              class="field-input has-icon"
+              type="text"
+              name="link"
+              placeholder="https://www.fupa.net/match/… oder /referee/…"
+              spellcheck="false"
+              required
+            >
+          </span>
+        </label>
+        <button id="search-button" class="button button-primary button-lg" type="submit">
+          <svg class="icon"><use href="#i-search"/></svg>
+          <span>Fotos suchen</span>
         </button>
-        <div id="progress" class="progress" hidden>
-          <div id="progress-bar" class="progress-bar"></div>
+      </form>
+
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+
+      <section id="result" class="card result" hidden>
+        <div class="result-head">
+          <div>
+            <h2 id="result-title" class="result-title"></h2>
+            <div id="result-meta" class="chips"></div>
+          </div>
+          <button id="schedule-button" class="button button-ghost" type="button" hidden>
+            <svg class="icon"><use href="#i-moon"/></svg>
+            <span>Jede Nacht holen</span>
+          </button>
         </div>
-        <p id="progress-label" class="progress-label"></p>
+
+        <div id="preview" class="preview"></div>
+
+        <details id="match-list" class="match-list" hidden>
+          <summary id="match-list-summary"></summary>
+          <ol id="match-list-items"></ol>
+        </details>
+
+        <div class="result-actions">
+          <button id="download-button" class="button button-primary button-lg" type="button">
+            <svg class="icon"><use href="#i-download"/></svg>
+            <span>ZIP herunterladen</span>
+          </button>
+          <div class="progress-block">
+            <div id="progress" class="progress" hidden>
+              <div id="progress-bar" class="progress-bar"></div>
+            </div>
+            <p id="progress-label" class="progress-label"></p>
+          </div>
+        </div>
+      </section>
+
+      <ul class="kinds">
+        <li class="kind">
+          <svg class="icon"><use href="#i-ball"/></svg>
+          <div><strong>Spiel</strong><code>fupa.net/match/…</code><span>alle Galerien des Spiels in einem Ordner</span></div>
+        </li>
+        <li class="kind">
+          <svg class="icon"><use href="#i-images"/></svg>
+          <div><strong>Galerie</strong><code>fupa.net/photos/…</code><span>genau diese eine Galerie</span></div>
+        </li>
+        <li class="kind">
+          <svg class="icon"><use href="#i-whistle"/></svg>
+          <div><strong>Schiedsrichter</strong><code>fupa.net/referee/…</code><span>jedes Spiel mit Fotos, ein Ordner pro Spiel</span></div>
+        </li>
+      </ul>
+    </section>
+
+    <section id="view-auto" class="view" role="tabpanel" aria-labelledby="tab-auto" hidden>
+      <div class="intro intro-row">
+        <div>
+          <h1>Automatik</h1>
+          <p>PicHunter geht zur eingestellten Uhrzeit jedes Spiel der Profile durch und
+            legt die Fotos in einem Ordner auf dem Server ab. Geladen wird nur, was dort
+            noch fehlt – auch neue Fotos zu alten Spielen.</p>
+        </div>
+        <button id="add-schedule" class="button button-primary" type="button">
+          <svg class="icon"><use href="#i-plus"/></svg>
+          <span>Neuer Zeitplan</span>
+        </button>
       </div>
+
+      <div id="auto-alert" class="alert" role="alert" hidden></div>
+
+      <form id="schedule-form" class="card schedule-form" autocomplete="off" hidden novalidate>
+        <h2 id="schedule-form-title" class="form-title">Neuer Zeitplan</h2>
+        <label class="field">
+          <span class="field-label">Schiedsrichterprofil</span>
+          <span class="input-wrap">
+            <svg class="icon input-icon"><use href="#i-whistle"/></svg>
+            <input id="schedule-link" class="field-input has-icon" type="text"
+              placeholder="https://www.fupa.net/referee/…" spellcheck="false" required>
+          </span>
+        </label>
+        <div class="form-grid">
+          <label class="field">
+            <span class="field-label">Täglich um</span>
+            <input id="schedule-time" class="field-input" type="time" value="03:00" required>
+          </label>
+          <label class="field field-wide">
+            <span class="field-label">Zielordner <span id="schedule-root" class="field-note"></span></span>
+            <span class="input-wrap">
+              <svg class="icon input-icon"><use href="#i-folder"/></svg>
+              <input id="schedule-folder" class="field-input has-icon" type="text"
+                list="folder-options" placeholder="leer lassen = Name des Schiedsrichters" spellcheck="false">
+            </span>
+            <datalist id="folder-options"></datalist>
+          </label>
+        </div>
+        <label class="check">
+          <input id="schedule-enabled" type="checkbox" checked>
+          <span>Aktiv – jede Nacht automatisch ausführen</span>
+        </label>
+        <p id="schedule-error" class="form-error" role="alert"></p>
+        <div class="form-actions">
+          <button id="schedule-cancel" class="button button-ghost" type="button">Abbrechen</button>
+          <button id="schedule-save" class="button button-primary" type="submit">
+            <svg class="icon"><use href="#i-check"/></svg>
+            <span>Speichern</span>
+          </button>
+        </div>
+      </form>
+
+      <div id="schedule-list" class="schedule-list"></div>
+
+      <div id="schedule-empty" class="card empty" hidden>
+        <svg class="icon empty-icon"><use href="#i-moon"/></svg>
+        <h2>Noch keine Zeitpläne</h2>
+        <p>Lege einen Zeitplan an, und PicHunter hält den Ordner eines Profils jede Nacht
+          auf dem neuesten Stand.</p>
+      </div>
+
+      <p id="auto-foot" class="auto-foot"></p>
     </section>
 
     <footer class="footnote">
@@ -60,9 +213,13 @@
   </main>
 
   <script src="js/config.js"></script>
+  <script src="js/format.js"></script>
   <script src="js/zip.js"></script>
   <script src="js/exif.js"></script>
   <script src="js/fupa.js"></script>
+  <script src="js/collect.js"></script>
+  <script src="js/nav.js"></script>
   <script src="js/app.js"></script>
+  <script src="js/schedules.js"></script>
 </body>
 </html>

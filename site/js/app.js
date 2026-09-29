@@ -1,10 +1,7 @@
 (() => {
   const PREVIEW_VARIANT = '300x200.jpeg';
   const PREVIEW_LIMIT = 12;
-  const IMAGE_ATTEMPTS = 4;
   const STRAGGLER_ATTEMPTS = 2;
-  const IMAGE_BACKOFF_MS = [500, 1500, 4000];
-  const RETRY_CAP_MS = 15000;
 
   const form = document.getElementById('search-form');
   const input = document.getElementById('link-input');
@@ -13,7 +10,11 @@
   const result = document.getElementById('result');
   const resultTitle = document.getElementById('result-title');
   const resultMeta = document.getElementById('result-meta');
+  const scheduleButton = document.getElementById('schedule-button');
   const preview = document.getElementById('preview');
+  const matchList = document.getElementById('match-list');
+  const matchListSummary = document.getElementById('match-list-summary');
+  const matchListItems = document.getElementById('match-list-items');
   const downloadButton = document.getElementById('download-button');
   const progress = document.getElementById('progress');
   const progressBar = document.getElementById('progress-bar');
@@ -30,95 +31,11 @@
       + 'Minute und versuche es dann noch einmal.',
     'zip-too-large':
       'Das Archiv würde die Grenzen des ZIP-Formats sprengen (4 GB oder 65.535 Dateien). '
-      + 'Lade einzelne Spiele statt des ganzen Profils.',
+      + 'Lade einzelne Spiele statt des ganzen Profils – oder lass die Automatik das '
+      + 'Profil direkt in einen Ordner holen.',
   };
 
   let current = null;
-
-  /**
-   * Replaces characters that are not allowed in file names on common operating
-   * systems and collapses the remaining whitespace.
-   *
-   * @param {string} value Raw name.
-   * @returns {string} Name that is safe to use inside the archive.
-   */
-  function sanitize(value) {
-    return String(value)
-      .replace(/[\\/:*?"<>|]/g, '-')
-      .replace(/\s+/g, ' ')
-      .replace(/^[.\s]+|[.\s]+$/g, '')
-      .trim() || 'Unbenannt';
-  }
-
-  /**
-   * Formats a byte count as a human readable size.
-   *
-   * @param {number} bytes Size in bytes.
-   * @returns {string} Localised size with unit.
-   */
-  function formatSize(bytes) {
-    const megabytes = bytes / (1024 * 1024);
-    if (megabytes >= 1024) {
-      return `${(megabytes / 1024).toFixed(1).replace('.', ',')} GB`;
-    }
-    return `${megabytes.toFixed(1).replace('.', ',')} MB`;
-  }
-
-  /**
-   * Formats a count with German thousands separators.
-   *
-   * @param {number} value Count to format.
-   * @returns {string} Localised number.
-   */
-  function formatCount(value) {
-    return value.toLocaleString('de-DE');
-  }
-
-  /**
-   * Builds the archive name of a fixture. Team names may already contain a
-   * hyphen once a slash has been replaced, so the two sides are separated by a
-   * word instead.
-   *
-   * @param {{home: string, away: string}} names Team display names.
-   * @returns {string} Name safe to use as a folder and file prefix.
-   */
-  function fixtureName(names) {
-    return sanitize(`${names.home} vs ${names.away}`);
-  }
-
-  /**
-   * Collects the metadata that gets stamped into every photo of a match. The
-   * photos arrive from fupa stripped of their capture time, so the kickoff and
-   * the venue are written in its place.
-   *
-   * @param {Object} match Match payload.
-   * @param {{home: string, away: string}} names Team display names.
-   * @returns {{dateTime: ?string, offset: ?string, date: ?Date, description: string,
-   *   gps: ?{lat: number, lon: number}}} Metadata for the archive.
-   */
-  function photoMeta(match, names) {
-    const kickoff = Fupa.parseKickoff(match && match.kickoff);
-    const place = Fupa.venue(match);
-
-    const parts = [`${names.home} vs ${names.away}`];
-    if (kickoff) {
-      parts.push(kickoff.day);
-    }
-    if (place && place.name) {
-      parts.push(place.name);
-    }
-    if (place && place.city && !place.name.includes(place.city)) {
-      parts.push(place.city);
-    }
-
-    return {
-      dateTime: kickoff ? kickoff.exif : null,
-      offset: kickoff ? kickoff.offset : null,
-      date: kickoff ? kickoff.date : null,
-      description: parts.join(', '),
-      gps: place ? place.gps : null,
-    };
-  }
 
   /**
    * Writes a message into the status line.
@@ -157,6 +74,10 @@
     current = null;
     result.hidden = true;
     preview.innerHTML = '';
+    matchList.hidden = true;
+    matchList.open = false;
+    matchListItems.innerHTML = '';
+    scheduleButton.hidden = true;
     progress.hidden = true;
     progressBar.style.width = '0';
     progressLabel.textContent = '';
@@ -164,221 +85,178 @@
   }
 
   /**
-   * Runs an async task over a list with a bounded number of parallel lanes,
-   * preserving the input order of any results the task stores itself.
-   *
-   * @param {Array} items Work items.
-   * @param {number} limit Maximum number of concurrent tasks.
-   * @param {function(*, number): Promise<void>} task Called per item and index.
-   * @returns {Promise<void>} Resolves once every item has been processed.
-   */
-  async function runPool(items, limit, task) {
-    let next = 0;
-    const lanes = Array.from(
-      { length: Math.max(1, Math.min(limit, items.length)) },
-      async () => {
-        while (next < items.length) {
-          const index = next;
-          next += 1;
-          await task(items[index], index);
-        }
-      },
-    );
-    await Promise.all(lanes);
-  }
-
-  /**
-   * Renders up to a fixed number of thumbnails for the found photos.
+   * Renders up to a fixed number of thumbnails for the found photos, with a
+   * closing tile that tells how many more there are.
    *
    * @param {Array<string>} paths Image base paths.
    */
   function renderPreview(paths) {
     preview.innerHTML = '';
-    paths.slice(0, PREVIEW_LIMIT).forEach((path, index) => {
+    const shown = paths.length > PREVIEW_LIMIT ? PREVIEW_LIMIT - 1 : PREVIEW_LIMIT;
+    paths.slice(0, shown).forEach((path, index) => {
       const image = document.createElement('img');
       image.src = Fupa.imageUrl(path, PREVIEW_VARIANT);
       image.alt = `Vorschau ${index + 1}`;
       image.loading = 'lazy';
+      image.addEventListener('load', () => image.classList.add('is-loaded'));
       preview.appendChild(image);
     });
+    if (paths.length > shown) {
+      const more = document.createElement('div');
+      more.className = 'preview-more';
+      more.textContent = `+${Format.count(paths.length - shown)}`;
+      preview.appendChild(more);
+    }
   }
 
   /**
-   * Loads every photo of a single match and turns it into one archive job.
+   * Lists the matches of a profile result with their date and photo count.
    *
-   * @param {string} slug Match slug.
-   * @returns {Promise<{names: Object, job: (Object|null)}>} Names and job.
+   * @param {Array<Object>} jobs Jobs of the profile.
    */
-  async function collectMatch(slug) {
-    const [match, stream] = await Promise.all([
-      Fupa.loadMatch(slug),
-      Fupa.loadStream(slug),
-    ]);
-
-    const names = Fupa.teamNames(match);
-    const galleries = [];
-    for (const stub of Fupa.extractGalleries(stream)) {
-      galleries.push(await Fupa.loadGallery(stub.id));
-    }
-
-    const paths = [...new Set(galleries.flatMap((gallery) => Fupa.photoPaths(gallery)))];
-    if (!paths.length) {
-      return { names, job: null };
-    }
-
-    const base = fixtureName(names);
-    return {
-      names,
-      job: { folder: base, fileBase: base, paths, meta: photoMeta(match, names) },
-    };
-  }
-
-  /**
-   * Loads every photo of a single gallery and turns it into one archive job.
-   *
-   * @param {string} id Gallery id.
-   * @returns {Promise<{names: Object, job: (Object|null)}>} Names and job.
-   */
-  async function collectGallery(id) {
-    const gallery = await Fupa.loadGallery(id);
-    const slug = gallery.match && gallery.match.slug;
-    const match = slug ? await Fupa.loadMatch(slug) : gallery.match;
-    const names = Fupa.teamNames(match);
-
-    const paths = Fupa.photoPaths(gallery);
-    if (!paths.length) {
-      return { names, job: null };
-    }
-
-    const base = fixtureName(names);
-    return {
-      names,
-      job: { folder: base, fileBase: base, paths, meta: photoMeta(match, names) },
-    };
-  }
-
-  /**
-   * Walks every season of a referee, checks each match for galleries and builds
-   * one archive job per match that actually has photos.
-   *
-   * @param {string} slug Referee slug.
-   * @param {function(string): void} report Progress callback.
-   * @returns {Promise<{name: string, jobs: Array<Object>, scanned: number, failed: number}>}
-   */
-  async function collectReferee(slug, report) {
-    const referee = await Fupa.loadReferee(slug);
-    const name = referee.name
-      || `${referee.firstName || ''} ${referee.lastName || ''}`.trim()
-      || slug;
-
-    report(`Suche Spiele von ${name} …`);
-    const matches = await Fupa.loadRefereeMatches(slug, (season) => {
-      report(`Suche Spiele von ${name} … Saison ${season}`);
+  function renderMatches(jobs) {
+    matchListItems.innerHTML = '';
+    jobs.forEach((job) => {
+      const item = document.createElement('li');
+      const date = document.createElement('span');
+      date.className = 'match-date';
+      date.textContent = Format.day(job.kickoff);
+      const title = document.createElement('span');
+      title.className = 'match-title';
+      title.textContent = job.title;
+      const photos = document.createElement('span');
+      photos.className = 'match-count';
+      photos.textContent = Format.plural(job.paths.length, 'Foto', 'Fotos');
+      item.append(date, title, photos);
+      matchListItems.appendChild(item);
     });
+    matchListSummary.textContent = `${Format.plural(jobs.length, 'Spiel', 'Spiele')} mit Fotos anzeigen`;
+    matchList.hidden = false;
+  }
 
-    if (!matches.length) {
-      return { name, jobs: [], scanned: 0, failed: 0 };
+  /**
+   * Fills the chip row below the result heading.
+   *
+   * @param {Array<string>} chips Chip texts, the first one is highlighted.
+   */
+  function renderChips(chips) {
+    resultMeta.innerHTML = '';
+    chips.forEach((text, index) => {
+      const chip = document.createElement('span');
+      chip.className = index === 0 ? 'chip chip-accent' : 'chip';
+      chip.textContent = text;
+      resultMeta.appendChild(chip);
+    });
+  }
+
+  /**
+   * Fills the result panel from a finished collection.
+   *
+   * @param {string} title Heading text.
+   * @param {Array<string>} chips Facts shown below the heading.
+   * @param {Array<Object>} jobs Archive jobs.
+   * @param {string} zipName File name of the archive without extension.
+   */
+  function showResult(title, chips, jobs, zipName) {
+    current = { zipName, jobs };
+    resultTitle.textContent = title;
+    renderChips(chips);
+    renderPreview(jobs.flatMap((job) => job.paths));
+    result.hidden = false;
+    setStatus('');
+  }
+
+  /**
+   * Turns a progress event of a profile scan into a status line.
+   *
+   * @param {Object} event Progress event from Collect.referee.
+   * @returns {string} Text to show.
+   */
+  function describeScan(event) {
+    if (event.stage === 'profile') {
+      return `Suche Spiele von ${event.name} …`;
+    }
+    if (event.stage === 'season') {
+      return `Suche Spiele von ${event.name} … Saison ${event.season}`;
+    }
+    return `${event.checked} von ${event.total} Spielen geprüft — `
+      + `${event.matches} mit Fotos, ${Format.plural(event.photos, 'Foto', 'Fotos')}`;
+  }
+
+  /**
+   * Runs the search for a pasted link and fills the result panel.
+   *
+   * @param {Event} event Submit event of the search form.
+   */
+  async function onSearch(event) {
+    event.preventDefault();
+    resetResult();
+
+    const parsed = Fupa.parseInput(input.value);
+    if (!parsed) {
+      setStatus('Das sieht nicht nach einem fupa.net-Link aus.', 'bad-input');
+      return;
     }
 
-    const jobs = [];
-    let checked = 0;
-    let failed = 0;
+    searchButton.disabled = true;
+    searchButton.classList.add('is-busy');
+    setStatus('Suche Fotos …');
 
-    await runPool(matches, CONFIG.scanConcurrency, async (match) => {
-      try {
-        const stream = await Fupa.loadStream(match.slug);
-        const stubs = Fupa.extractGalleries(stream);
+    try {
+      if (parsed.kind === 'referee') {
+        const { name, jobs, scanned, failed } = await Collect.referee(parsed.slug, {
+          onProgress: (progressEvent) => setStatus(describeScan(progressEvent)),
+        });
 
-        if (stubs.length) {
-          const galleries = [];
-          for (const stub of stubs) {
-            galleries.push(await Fupa.loadGallery(stub.id));
-          }
-          const paths = [...new Set(galleries.flatMap((g) => Fupa.photoPaths(g)))];
-
-          if (paths.length) {
-            const detail = await Fupa.loadMatch(match.slug);
-            const names = Fupa.teamNames(detail);
-            const base = fixtureName(names);
-            const day = match.kickoff.slice(0, 10);
-            jobs.push({
-              order: match.kickoff,
-              folder: sanitize(day ? `${day} ${base}` : base),
-              fileBase: base,
-              paths,
-              meta: photoMeta(detail, names),
-            });
-          }
+        if (!scanned) {
+          setStatus(`Für ${name} sind auf fupa.net keine Spiele eingetragen.`);
+          return;
         }
-      } catch (error) {
-        failed += 1;
+        if (!jobs.length) {
+          setStatus(`Zu den ${scanned} Spielen von ${name} gibt es auf fupa.net keine Fotos.`);
+          return;
+        }
+
+        const photos = jobs.reduce((total, job) => total + job.paths.length, 0);
+        const chips = [
+          Format.plural(photos, 'Foto', 'Fotos'),
+          `${Format.plural(jobs.length, 'Spiel', 'Spiele')} mit Fotos`,
+          `${scanned} geprüft`,
+        ];
+        if (failed) {
+          chips.push(`${failed} nicht abrufbar`);
+        }
+        showResult(name, chips, jobs, Collect.sanitize(name));
+        renderMatches(jobs);
+        scheduleButton.hidden = false;
+        scheduleButton.dataset.link = `https://www.fupa.net/referee/${parsed.slug}`;
+        return;
       }
 
-      checked += 1;
-      const photos = jobs.reduce((total, job) => total + job.paths.length, 0);
-      report(
-        `${checked} von ${matches.length} Spielen geprüft — `
-        + `${jobs.length} mit Fotos, ${formatCount(photos)} Fotos`,
+      const { names, job } = parsed.kind === 'gallery'
+        ? await Collect.gallery(parsed.id)
+        : await Collect.match(parsed.slug);
+
+      if (!job) {
+        setStatus(`Für ${names.home} – ${names.away} gibt es auf fupa.net keine Fotos.`);
+        return;
+      }
+
+      const chips = [Format.plural(job.paths.length, 'Foto', 'Fotos')];
+      if (job.kickoff) {
+        chips.push(Format.day(job.kickoff));
+      }
+      showResult(`${names.home} – ${names.away}`, chips, [job], job.folder);
+    } catch (error) {
+      const known = error instanceof Fupa.FupaError;
+      setStatus(
+        known ? error.message : 'Beim Laden ist ein Fehler aufgetreten.',
+        known ? error.code : 'unknown',
       );
-    });
-
-    jobs.sort((a, b) => (a.order < b.order ? -1 : 1));
-    return { name, jobs, scanned: matches.length, failed };
-  }
-
-  /**
-   * Waits for the given number of milliseconds.
-   *
-   * @param {number} ms Delay.
-   * @returns {Promise<void>} Resolves once the delay has passed.
-   */
-  function wait(ms) {
-    return new Promise((resolve) => { setTimeout(resolve, ms); });
-  }
-
-  /**
-   * Fetches one image and returns it as a blob together with the checksum the
-   * archive needs. Transient failures are repeated with a growing delay, and a
-   * throttled host is given the time it asks for.
-   *
-   * @param {string} url Image URL on this origin.
-   * @param {number} [attempts] Number of tries, defaults to IMAGE_ATTEMPTS.
-   * @param {Object} [meta] Metadata to stamp into the photo.
-   * @returns {Promise<{blob: Blob, crc: number, size: number}>} Image payload.
-   */
-  async function fetchImage(url, attempts, meta) {
-    const budget = attempts || IMAGE_ATTEMPTS;
-    let lastError = null;
-
-    for (let attempt = 0; attempt < budget; attempt += 1) {
-      if (attempt > 0) {
-        await wait(IMAGE_BACKOFF_MS[Math.min(attempt - 1, IMAGE_BACKOFF_MS.length - 1)]);
-      }
-
-      try {
-        const response = await fetch(url);
-
-        if (response.status === 429 || response.status === 503) {
-          const seconds = Number(response.headers.get('Retry-After'));
-          if (Number.isFinite(seconds) && seconds > 0) {
-            await wait(Math.min(seconds * 1000, RETRY_CAP_MS));
-          }
-          throw new Error(`Status ${response.status}`);
-        }
-
-        if (!response.ok) {
-          throw new Error(`Status ${response.status}`);
-        }
-
-        const raw = new Uint8Array(await response.arrayBuffer());
-        const bytes = meta ? Exif.apply(raw, meta) : raw;
-        return { blob: new Blob([bytes]), crc: Zip.crc32(bytes), size: bytes.length };
-      } catch (error) {
-        lastError = error;
-      }
+    } finally {
+      searchButton.disabled = false;
+      searchButton.classList.remove('is-busy');
     }
-
-    throw lastError || new Error('unreachable');
   }
 
   /**
@@ -399,95 +277,6 @@
   }
 
   /**
-   * Fills the result panel from a finished collection.
-   *
-   * @param {string} title Heading text.
-   * @param {string} meta Line below the heading.
-   * @param {Array<Object>} jobs Archive jobs.
-   * @param {string} zipName File name of the archive without extension.
-   */
-  function showResult(title, meta, jobs, zipName) {
-    current = { zipName, jobs };
-    resultTitle.textContent = title;
-    resultMeta.textContent = meta;
-    renderPreview(jobs.flatMap((job) => job.paths));
-    result.hidden = false;
-    setStatus('');
-  }
-
-  /**
-   * Runs the search for a pasted link and fills the result panel.
-   *
-   * @param {Event} event Submit event of the search form.
-   */
-  async function onSearch(event) {
-    event.preventDefault();
-    resetResult();
-
-    const parsed = Fupa.parseInput(input.value);
-    if (!parsed) {
-      setStatus('Das sieht nicht nach einem fupa.net-Link aus.', 'bad-input');
-      return;
-    }
-
-    searchButton.disabled = true;
-    setStatus('Suche Fotos …');
-
-    try {
-      if (parsed.kind === 'referee') {
-        const { name, jobs, scanned, failed } = await collectReferee(
-          parsed.slug,
-          (message) => setStatus(message),
-        );
-
-        if (!scanned) {
-          setStatus(`Für ${name} sind auf fupa.net keine Spiele eingetragen.`);
-          return;
-        }
-        if (!jobs.length) {
-          setStatus(`Zu den ${scanned} Spielen von ${name} gibt es auf fupa.net keine Fotos.`);
-          return;
-        }
-
-        const photos = jobs.reduce((total, job) => total + job.paths.length, 0);
-        const parts = [
-          `${formatCount(photos)} Fotos aus ${jobs.length} Spielen`,
-          `${scanned} Spiele geprüft`,
-        ];
-        if (failed) {
-          parts.push(`${failed} nicht abrufbar`);
-        }
-        showResult(name, parts.join(' · '), jobs, sanitize(name));
-        return;
-      }
-
-      const { names, job } = parsed.kind === 'gallery'
-        ? await collectGallery(parsed.id)
-        : await collectMatch(parsed.slug);
-
-      if (!job) {
-        setStatus(`Für ${names.home} – ${names.away} gibt es auf fupa.net keine Fotos.`);
-        return;
-      }
-
-      showResult(
-        `${names.home} – ${names.away}`,
-        `${job.paths.length} Fotos`,
-        [job],
-        job.folder,
-      );
-    } catch (error) {
-      const known = error instanceof Fupa.FupaError;
-      setStatus(
-        known ? error.message : 'Beim Laden ist ein Fehler aufgetreten.',
-        known ? error.code : 'unknown',
-      );
-    } finally {
-      searchButton.disabled = false;
-    }
-  }
-
-  /**
    * Downloads every found photo and offers the resulting archive.
    */
   async function onDownload() {
@@ -498,15 +287,15 @@
     const { zipName, jobs } = current;
     const targets = jobs.flatMap((job) => job.paths.map((path, index) => ({
       url: Fupa.imageUrl(path, CONFIG.imageVariant),
-      name: `${job.folder}/${job.fileBase} - ${String(index + 1).padStart(3, '0')}`
-        + `.${CONFIG.fileExtension}`,
+      name: `${job.folder}/${Collect.photoName(job.fileBase, index + 1)}`,
       meta: job.meta || null,
     })));
 
     downloadButton.disabled = true;
     progress.hidden = false;
+    progress.classList.remove('is-done');
     progressBar.style.width = '0';
-    progressLabel.textContent = `0 von ${formatCount(targets.length)} Fotos geladen`;
+    progressLabel.textContent = `0 von ${Format.count(targets.length)} Fotos geladen`;
 
     const entries = new Array(targets.length);
     let finished = 0;
@@ -515,25 +304,25 @@
     const report = () => {
       const missing = finished - entries.filter(Boolean).length;
       progressBar.style.width = `${(finished / targets.length) * 100}%`;
-      progressLabel.textContent = `${formatCount(finished)} von `
-        + `${formatCount(targets.length)} Fotos geladen — ${formatSize(bytes)}`
-        + (missing ? ` · ${formatCount(missing)} fehlgeschlagen` : '');
+      progressLabel.textContent = `${Format.count(finished)} von `
+        + `${Format.count(targets.length)} Fotos geladen — ${Format.size(bytes)}`
+        + (missing ? ` · ${Format.count(missing)} fehlgeschlagen` : '');
     };
 
     const load = async (target, index, attempts) => {
-      const { blob, crc, size } = await fetchImage(target.url, attempts, target.meta);
+      const data = await Collect.fetchPhoto(target.url, attempts, target.meta);
       entries[index] = {
         name: target.name,
-        data: blob,
-        crc,
-        size,
+        data: new Blob([data]),
+        crc: Zip.crc32(data),
+        size: data.length,
         modified: (target.meta && target.meta.date) || undefined,
       };
-      bytes += size;
+      bytes += data.length;
     };
 
     try {
-      await runPool(targets, CONFIG.concurrency, async (target, index) => {
+      await Collect.runPool(targets, CONFIG.concurrency, async (target, index) => {
         try {
           await load(target, index);
         } catch (error) {
@@ -549,17 +338,17 @@
 
       if (stragglers.length) {
         let retried = 0;
-        progressLabel.textContent = `Wiederhole 0 von ${formatCount(stragglers.length)} Fotos …`;
+        progressLabel.textContent = `Wiederhole 0 von ${Format.count(stragglers.length)} Fotos …`;
 
-        await runPool(stragglers, CONFIG.concurrency, async ({ target, index }) => {
+        await Collect.runPool(stragglers, CONFIG.concurrency, async ({ target, index }) => {
           try {
             await load(target, index, STRAGGLER_ATTEMPTS);
           } catch (error) {
             entries[index] = undefined;
           }
           retried += 1;
-          progressLabel.textContent = `Wiederhole ${formatCount(retried)} von `
-            + `${formatCount(stragglers.length)} Fotos …`;
+          progressLabel.textContent = `Wiederhole ${Format.count(retried)} von `
+            + `${Format.count(stragglers.length)} Fotos …`;
         });
       }
 
@@ -575,12 +364,13 @@
       progressLabel.textContent = 'Packe ZIP …';
       const archive = await Zip.create(usable);
       saveBlob(archive, `${zipName}.zip`);
-      progressLabel.textContent = `Fertig — ${formatCount(usable.length)} Fotos in `
-        + `${jobs.length} ${jobs.length === 1 ? 'Ordner' : 'Ordnern'}, ${formatSize(archive.size)}`;
+      progress.classList.add('is-done');
+      progressLabel.textContent = `Fertig — ${Format.count(usable.length)} Fotos in `
+        + `${jobs.length} ${jobs.length === 1 ? 'Ordner' : 'Ordnern'}, ${Format.size(archive.size)}`;
 
       if (missing) {
         setNotice(
-          `${formatCount(missing)} von ${formatCount(targets.length)} Fotos waren nicht `
+          `${Format.count(missing)} von ${Format.count(targets.length)} Fotos waren nicht `
           + 'abrufbar und fehlen im Archiv. Die Nummerierung hat dort eine Lücke.',
         );
       }
@@ -598,6 +388,15 @@
     }
   }
 
+  /**
+   * Hands the profile of the current result over to the schedule form.
+   */
+  function onSchedule() {
+    document.dispatchEvent(new CustomEvent('pichunter:schedule', {
+      detail: { link: scheduleButton.dataset.link },
+    }));
+  }
+
   Fupa.onThrottle((seconds) => {
     setNotice(
       `fupa.net erlaubt gerade keine weiteren Anfragen. Warte ${seconds} Sekunden `
@@ -607,5 +406,10 @@
 
   form.addEventListener('submit', onSearch);
   downloadButton.addEventListener('click', onDownload);
-  input.addEventListener('input', resetResult);
+  scheduleButton.addEventListener('click', onSchedule);
+  input.addEventListener('input', () => {
+    if (current) {
+      resetResult();
+    }
+  });
 })();

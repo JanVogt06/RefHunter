@@ -3,6 +3,7 @@ const path = require('node:path');
 
 const MANIFEST = '.pichunter.json';
 const STRAGGLER_ATTEMPTS = 2;
+const STORAGE_ERRORS = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'EDQUOT']);
 
 /**
  * Writes a file through a temporary sibling and a rename, so an interrupted
@@ -199,11 +200,26 @@ async function syncReferee(site, options) {
     summary.bytes += bytes.length;
   };
 
+  let storageError = null;
+  const attempt = async (target, attempts) => {
+    if (storageError) {
+      return true;
+    }
+    try {
+      await store(target, attempts);
+      return true;
+    } catch (error) {
+      if (STORAGE_ERRORS.has(error.code)) {
+        storageError = error;
+        return true;
+      }
+      return false;
+    }
+  };
+
   report('download');
   await Collect.runPool(targets, CONFIG.concurrency, async (target) => {
-    try {
-      await store(target);
-    } catch (error) {
+    if (!await attempt(target)) {
       failed.push(target);
     }
     done += 1;
@@ -211,14 +227,16 @@ async function syncReferee(site, options) {
   }, signal);
 
   await Collect.runPool(failed, CONFIG.concurrency, async (target) => {
-    try {
-      await store(target, STRAGGLER_ATTEMPTS);
-    } catch (error) {
+    if (!await attempt(target, STRAGGLER_ATTEMPTS)) {
       summary.failedPhotos += 1;
     }
     retried += 1;
     report('retry');
   }, signal);
+
+  if (storageError) {
+    throw storageError;
+  }
 
   summary.failedPhotos = targets.length - summary.downloaded;
   summary.cancelled = signal.aborted;

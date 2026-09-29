@@ -4,16 +4,17 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { loadSite } = require('./shared');
 const { Store } = require('./store');
-const { Scheduler, resolveFolder } = require('./scheduler');
+const { Scheduler, resolveFolder, location } = require('./scheduler');
+const { listTargets, isWritable } = require('./targets');
 
 const PORT = Number(process.env.PICHUNTER_API_PORT) || 8080;
 const HOST = process.env.PICHUNTER_API_HOST || '127.0.0.1';
-const PHOTOS_ROOT = path.resolve(process.env.PICHUNTER_PHOTOS || '/photos');
 const CONFIG_DIR = path.resolve(process.env.PICHUNTER_CONFIG || '/config');
 const SITE_DIR = path.resolve(process.env.PICHUNTER_SITE || path.join(__dirname, '..', 'site'));
 const BODY_LIMIT = 64 * 1024;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SAVE_RATE_LIMIT_RETRIES = 1;
+const LEGACY_TARGET = '/photos';
 
 /**
  * Writes a line to the container log.
@@ -37,7 +38,15 @@ class HttpError extends Error {
 
 const site = loadSite(SITE_DIR);
 const store = new Store(CONFIG_DIR);
-const scheduler = new Scheduler({ store, site, photosRoot: PHOTOS_ROOT, log });
+const targets = () => listTargets(CONFIG_DIR);
+const scheduler = new Scheduler({ store, site, targets, log });
+
+if (store.schedules.some((schedule) => !schedule.target)) {
+  store.schedules.forEach((schedule) => {
+    schedule.target = schedule.target || LEGACY_TARGET;
+  });
+  store.save();
+}
 
 /**
  * Sends a JSON response that is never cached.
@@ -105,33 +114,23 @@ function cleanFolder(folder) {
 }
 
 /**
- * Lists the folders directly below the photo root, as suggestions for the
- * target folder field.
+ * Lists the folders directly below a target, as suggestions for the folder
+ * field.
  *
+ * @param {string} target Target folder, must be one of the mounted targets.
  * @returns {Array<string>} Folder names, sorted.
  */
-function listFolders() {
+function listFolders(target) {
+  if (!targets().includes(target)) {
+    return [];
+  }
   try {
-    return fs.readdirSync(PHOTOS_ROOT, { withFileTypes: true })
+    return fs.readdirSync(target, { withFileTypes: true })
       .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
       .map((entry) => entry.name)
       .sort((a, b) => a.localeCompare(b, 'de'));
   } catch (error) {
     return [];
-  }
-}
-
-/**
- * Checks whether the photo root exists and can be written to.
- *
- * @returns {boolean} Whether photos can be stored.
- */
-function photosWritable() {
-  try {
-    fs.accessSync(PHOTOS_ROOT, fs.constants.W_OK);
-    return true;
-  } catch (error) {
-    return false;
   }
 }
 
@@ -175,10 +174,23 @@ async function scheduleFields(body, existing) {
     fields.time = body.time;
   }
 
+  if (body.target !== undefined || !existing) {
+    const mounted = targets();
+    const target = body.target === undefined && mounted.length === 1
+      ? mounted[0]
+      : String(body.target || '');
+    if (!mounted.length) {
+      throw new HttpError(400, 'Es ist kein Fotoordner in den Container eingebunden.');
+    }
+    if (!mounted.includes(target)) {
+      throw new HttpError(400, `Der Ablageort ${target || '(leer)'} ist im Container nicht eingebunden.`);
+    }
+    fields.target = target;
+  }
+
   if (body.folder !== undefined || !existing) {
-    const folder = cleanFolder(body.folder)
-      || site.Collect.sanitize(fields.name || (existing && existing.name) || '');
-    if (!resolveFolder(PHOTOS_ROOT, folder)) {
+    const folder = cleanFolder(body.folder);
+    if (!resolveFolder(fields.target || existing.target, folder)) {
       throw new HttpError(400, 'Dieser Ordner ist nicht erlaubt.');
     }
     fields.folder = folder;
@@ -190,10 +202,9 @@ async function scheduleFields(body, existing) {
     fields.enabled = true;
   }
 
-  const slug = fields.slug || existing.slug;
-  const folder = fields.folder || existing.folder;
+  const merged = { ...existing, ...fields };
   const duplicate = store.schedules.find((schedule) => schedule !== existing
-    && schedule.slug === slug && schedule.folder === folder);
+    && schedule.slug === merged.slug && location(schedule) === location(merged));
   if (duplicate) {
     throw new HttpError(409, 'Dieses Profil wird bereits in diesen Ordner geholt.');
   }
@@ -231,8 +242,10 @@ async function handle(request, response) {
     send(response, 200, {
       now: new Date().toISOString(),
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      photosRoot: PHOTOS_ROOT,
-      photosWritable: photosWritable(),
+      targets: targets().map((target) => ({ path: target, writable: isWritable(target) })),
+      user: typeof process.getuid === 'function'
+        ? { uid: process.getuid(), gid: process.getgid() }
+        : null,
       schedules: store.schedules.map(present),
       ...scheduler.status(),
     });
@@ -240,7 +253,7 @@ async function handle(request, response) {
   }
 
   if (method === 'GET' && parts[0] === 'folders') {
-    send(response, 200, { folders: listFolders() });
+    send(response, 200, { folders: listFolders(url.searchParams.get('target') || '') });
     return;
   }
 
@@ -258,7 +271,7 @@ async function handle(request, response) {
       ...fields,
     });
     scheduler.plan(schedule);
-    log(`Zeitplan angelegt: ${schedule.name} um ${schedule.time} nach ${schedule.folder}`);
+    log(`Zeitplan angelegt: ${schedule.name} um ${schedule.time} nach ${location(schedule)}`);
     send(response, 201, present(schedule));
     return;
   }
@@ -320,7 +333,9 @@ process.on('SIGINT', shutdown);
 
 server.listen(PORT, HOST, () => {
   scheduler.start();
-  log(`PicHunter-Dienst lauscht auf ${HOST}:${PORT}, Fotos in ${PHOTOS_ROOT}, `
+  const mounted = targets();
+  log(`PicHunter-Dienst lauscht auf ${HOST}:${PORT}, `
+    + `Ablageorte ${mounted.length ? mounted.join(', ') : 'keine'}, `
     + `Zeitzone ${Intl.DateTimeFormat().resolvedOptions().timeZone}, `
     + `${store.schedules.length} Zeitpläne`);
 });

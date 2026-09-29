@@ -24,7 +24,8 @@
   const folderInput = document.getElementById('schedule-folder');
   const folderOptions = document.getElementById('folder-options');
   const enabledInput = document.getElementById('schedule-enabled');
-  const rootNote = document.getElementById('schedule-root');
+  const targetSelect = document.getElementById('schedule-target');
+  const pathHint = document.getElementById('schedule-path');
   const formError = document.getElementById('schedule-error');
   const cancelButton = document.getElementById('schedule-cancel');
   const saveButton = document.getElementById('schedule-save');
@@ -124,6 +125,40 @@
       node.appendChild(element('span', '', label));
     }
     return node;
+  }
+
+  /**
+   * Normalises a folder the way the service does, for the path preview.
+   *
+   * @param {string} folder Folder as entered.
+   * @returns {string} Folder without empty or parent segments.
+   */
+  function cleanFolder(folder) {
+    return String(folder || '')
+      .split(/[/\\]+/)
+      .map((segment) => segment.trim())
+      .filter((segment) => segment && segment !== '.' && segment !== '..')
+      .join('/');
+  }
+
+  /**
+   * Joins the target and the folder of a schedule for display.
+   *
+   * @param {{target: string, folder: string}} schedule The schedule.
+   * @returns {string} Absolute path inside the container.
+   */
+  function location(schedule) {
+    return schedule.folder ? `${schedule.target}/${schedule.folder}` : schedule.target;
+  }
+
+  /**
+   * Tells whether a target is currently mounted into the container.
+   *
+   * @param {string} target Target path.
+   * @returns {boolean} Whether the service may write there.
+   */
+  function isMounted(target) {
+    return Boolean(state && state.targets.some((entry) => entry.path === target));
   }
 
   /**
@@ -264,7 +299,10 @@
       facts.appendChild(node);
     };
     fact('clock', `täglich ${schedule.time} Uhr`);
-    fact('folder', schedule.folder);
+    fact('folder', location(schedule));
+    if (!activity.mounted) {
+      fact('alert', 'Ablageort nicht eingebunden', 'fact-warning');
+    }
     if (activity.running) {
       fact('play', 'läuft gerade', 'fact-accent');
     } else if (activity.queued) {
@@ -392,7 +430,11 @@
 
     state.schedules.forEach((schedule, index) => {
       seen.add(schedule.id);
-      const activity = { running: schedule.id === runningId, queued: queued.has(schedule.id) };
+      const activity = {
+        running: schedule.id === runningId,
+        queued: queued.has(schedule.id),
+        mounted: isMounted(schedule.target),
+      };
       const signature = JSON.stringify([
         schedule, activity, Format.when(schedule.nextRun || 0, now),
         schedule.history[0] && Format.when(schedule.history[0].finishedAt, now),
@@ -427,14 +469,24 @@
 
     empty.hidden = state.schedules.length > 0 || !form.hidden;
     pulse.hidden = !state.running;
-    rootNote.textContent = `in ${state.photosRoot}`;
-    foot.textContent = `Fotoverzeichnis ${state.photosRoot} · Zeitzone ${state.timeZone}`;
+    const paths = state.targets.map((entry) => entry.path);
+    foot.textContent = `${paths.length === 1 ? 'Ablageort' : 'Ablageorte'} `
+      + `${paths.length ? paths.join(', ') : 'keine'} · Zeitzone ${state.timeZone}`;
 
-    if (!state.photosWritable) {
+    const locked = state.targets.filter((entry) => !entry.writable).map((entry) => entry.path);
+    const user = state.user ? ` (Benutzer ${state.user.uid}:${state.user.gid})` : '';
+    if (!paths.length) {
       setAlert(
-        `In ${state.photosRoot} kann nicht geschrieben werden.`,
-        'Ist in <code>docker-compose.yml</code> ein Fotoverzeichnis eingebunden und darf '
-        + 'der Container hineinschreiben? Siehe <code>PUID</code> und <code>PGID</code>.',
+        'Es ist kein Fotoordner in den Container eingebunden.',
+        'Trage in der <code>docker-compose.yml</code> unter <code>volumes</code> mindestens '
+        + 'einen Ordner ein, etwa <code>/volume1/Bilder/Fupa:/photos</code>, und starte '
+        + 'den Container neu.',
+      );
+    } else if (locked.length) {
+      setAlert(
+        `PicHunter darf nicht in ${locked.join(', ')} schreiben${user}.`,
+        '<code>PUID</code> und <code>PGID</code> in der <code>docker-compose.yml</code> '
+        + 'müssen zu einem Benutzer passen, der in diesem Ordner schreiben darf.',
       );
     } else {
       setAlert('');
@@ -513,11 +565,50 @@
   }
 
   /**
-   * Fills the folder suggestions with the folders below the photo root.
+   * Fills the target choice with the mounted folders. A target that is no
+   * longer mounted stays selectable while editing, marked as such, so the form
+   * shows what is stored.
+   *
+   * @param {string} [selected] Target to preselect.
+   */
+  function fillTargets(selected) {
+    targetSelect.innerHTML = '';
+    const entries = state ? [...state.targets] : [];
+    if (selected && !entries.some((entry) => entry.path === selected)) {
+      entries.push({ path: selected, missing: true });
+    }
+    entries.forEach((entry) => {
+      const option = element('option', '', entry.path
+        + (entry.missing ? ' (nicht eingebunden)' : '')
+        + (entry.writable === false ? ' (keine Schreibrechte)' : ''));
+      option.value = entry.path;
+      targetSelect.appendChild(option);
+    });
+    if (selected) {
+      targetSelect.value = selected;
+    }
+  }
+
+  /**
+   * Shows where the photos of the schedule in the form will end up.
+   */
+  function showPath() {
+    pathHint.innerHTML = '';
+    if (!targetSelect.value) {
+      return;
+    }
+    const folder = cleanFolder(folderInput.value);
+    const where = element('code', '', `${location({ target: targetSelect.value, folder })}/`
+      + '2024-08-17 Heim vs Gast/');
+    pathHint.append('Fotos landen z. B. in ', where);
+  }
+
+  /**
+   * Fills the folder suggestions with the folders below the chosen target.
    */
   async function loadFolders() {
     try {
-      const { folders } = await api('folders');
+      const { folders } = await api(`folders?target=${encodeURIComponent(targetSelect.value)}`);
       folderOptions.innerHTML = '';
       folders.forEach((name) => {
         const option = element('option');
@@ -541,6 +632,8 @@
     linkInput.value = editing ? editing.link : (link || '');
     timeInput.value = editing ? editing.time : '03:00';
     folderInput.value = editing ? editing.folder : '';
+    fillTargets(editing ? editing.target : '');
+    showPath();
     enabledInput.checked = editing ? editing.enabled : true;
     formError.textContent = '';
     form.hidden = false;
@@ -585,9 +678,16 @@
       return;
     }
 
+    if (!targetSelect.value) {
+      formError.textContent = 'Es ist kein Ablageort eingebunden. Trage erst einen Ordner '
+        + 'in der docker-compose.yml ein.';
+      return;
+    }
+
     const body = {
       link: linkInput.value,
       time: timeInput.value.slice(0, 5),
+      target: targetSelect.value,
       folder: folderInput.value,
       enabled: enabledInput.checked,
     };
@@ -613,6 +713,11 @@
   }
 
   addButton.addEventListener('click', () => openForm(null));
+  targetSelect.addEventListener('change', () => {
+    showPath();
+    loadFolders();
+  });
+  folderInput.addEventListener('input', showPath);
   cancelButton.addEventListener('click', closeForm);
   form.addEventListener('submit', onSubmit);
 

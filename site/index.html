@@ -168,16 +168,21 @@
             <span class="field-label">Täglich um</span>
             <input id="schedule-time" class="field-input" type="time" value="03:00" required>
           </label>
-          <label class="field field-wide">
-            <span class="field-label">Zielordner <span id="schedule-root" class="field-note"></span></span>
+          <label class="field">
+            <span class="field-label">Ablageort</span>
             <span class="input-wrap">
               <svg class="icon input-icon"><use href="#i-folder"/></svg>
-              <input id="schedule-folder" class="field-input has-icon" type="text"
-                list="folder-options" placeholder="leer lassen = Name des Schiedsrichters" spellcheck="false">
+              <select id="schedule-target" class="field-input has-icon select" required></select>
             </span>
+          </label>
+          <label class="field">
+            <span class="field-label">Unterordner <span class="field-note">optional</span></span>
+            <input id="schedule-folder" class="field-input" type="text"
+              list="folder-options" placeholder="leer = direkt im Ablageort" spellcheck="false">
             <datalist id="folder-options"></datalist>
           </label>
         </div>
+        <p id="schedule-path" class="field-hint"></p>
         <label class="check">
           <input id="schedule-enabled" type="checkbox" checked>
           <span>Aktiv – jede Nacht automatisch ausführen</span>

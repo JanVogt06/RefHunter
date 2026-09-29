@@ -311,6 +311,28 @@ code {
   padding-left: 2.4rem;
 }
 
+.field-input.select {
+  padding-right: 2.2rem;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238995a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 10 5 5 5-5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.7rem center;
+  background-size: 1.1rem;
+  cursor: pointer;
+}
+
+.field-hint {
+  margin: -0.35rem 0 0;
+  font-size: 0.85rem;
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.field-hint code {
+  color: var(--ink);
+}
+
 .field-input:hover {
   border-color: var(--ink-faint);
 }
@@ -702,7 +724,7 @@ code {
 
 .form-grid {
   display: grid;
-  grid-template-columns: minmax(9rem, 12rem) 1fr;
+  grid-template-columns: minmax(8rem, 10rem) 1fr 1fr;
   gap: 1rem;
 }
 
@@ -830,6 +852,12 @@ code {
 .fact-accent {
   color: var(--accent);
   background: var(--accent-soft);
+  border-color: transparent;
+}
+
+.fact-warning {
+  color: var(--warning);
+  background: var(--warning-soft);
   border-color: transparent;
 }
 

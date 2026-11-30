@@ -5,12 +5,26 @@ const crypto = require('node:crypto');
 const { loadSite } = require('./shared');
 const { Store } = require('./store');
 const { Scheduler, resolveFolder, location } = require('./scheduler');
-const { listTargets, isWritable } = require('./targets');
+const { listTargets, isWritable, isMounted } = require('./targets');
+const { NofvClient } = require('./nofv/client');
+const { NofvStore, NOFV_ID } = require('./nofv/store');
 
-const PORT = Number(process.env.PICHUNTER_API_PORT) || 8080;
-const HOST = process.env.PICHUNTER_API_HOST || '127.0.0.1';
-const CONFIG_DIR = path.resolve(process.env.PICHUNTER_CONFIG || '/config');
-const SITE_DIR = path.resolve(process.env.PICHUNTER_SITE || path.join(__dirname, '..', 'site'));
+/**
+ * Reads a setting from the environment under its current name, falling back
+ * to the name it had before the project was renamed.
+ *
+ * @param {string} name Setting name without prefix.
+ * @returns {string|undefined} The value.
+ */
+function setting(name) {
+  return process.env[`REFHUNTER_${name}`] || process.env[`PICHUNTER_${name}`];
+}
+
+const PORT = Number(setting('API_PORT')) || 8080;
+const HOST = setting('API_HOST') || '127.0.0.1';
+const CONFIG_DIR = path.resolve(setting('CONFIG') || '/config');
+const SITE_DIR = path.resolve(setting('SITE') || path.join(__dirname, '..', 'site'));
+const NOFV_DIR = path.resolve(setting('NOFV') || '/nofv');
 const BODY_LIMIT = 64 * 1024;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const SAVE_RATE_LIMIT_RETRIES = 1;
@@ -38,8 +52,40 @@ class HttpError extends Error {
 
 const site = loadSite(SITE_DIR);
 const store = new Store(CONFIG_DIR);
-const targets = () => listTargets(CONFIG_DIR);
-const scheduler = new Scheduler({ store, site, targets, log });
+const nofvStore = new NofvStore(CONFIG_DIR);
+const targets = () => listTargets(CONFIG_DIR, [NOFV_DIR]);
+let scheduler = null;
+const nofvClient = new NofvClient({
+  account: () => nofvStore.account,
+  onThrottle: (seconds) => scheduler && scheduler.throttled(seconds),
+});
+
+/**
+ * Tells why the NOFV library folder cannot be used.
+ *
+ * @returns {?string} Message for the interface, null when the folder is fine.
+ */
+function nofvProblem() {
+  if (!isMounted(NOFV_DIR, CONFIG_DIR)) {
+    return `Der Ordner ${NOFV_DIR} für die NOFV-Clips ist nicht eingebunden. Trage in der `
+      + `docker-compose.yml unter volumes etwa ./NOFV-Portal:${NOFV_DIR} ein.`;
+  }
+  if (!isWritable(NOFV_DIR)) {
+    return `Keine Schreibrechte in ${NOFV_DIR}. PUID und PGID in der docker-compose.yml `
+      + 'müssen zu einem Benutzer passen, der dort schreiben darf.';
+  }
+  return null;
+}
+
+scheduler = new Scheduler({
+  store,
+  site,
+  targets,
+  log,
+  nofv: {
+    store: nofvStore, client: nofvClient, root: NOFV_DIR, check: nofvProblem,
+  },
+});
 
 if (store.schedules.some((schedule) => !schedule.target)) {
   store.schedules.forEach((schedule) => {
@@ -223,6 +269,70 @@ function present(schedule) {
 }
 
 /**
+ * Describes the NOFV account and its schedule for the interface. The password
+ * never leaves the service.
+ *
+ * @returns {Object} Account name, schedule, library folder and its problem.
+ */
+function presentNofv() {
+  const account = nofvStore.account;
+  return {
+    account: account ? { username: account.username, savedAt: account.savedAt || null } : null,
+    schedule: present(nofvStore.schedule),
+    root: NOFV_DIR,
+    problem: nofvProblem(),
+  };
+}
+
+/**
+ * Checks the account entered in the interface by signing in with it, and
+ * stores it when the portal accepts it. An empty password keeps the stored one.
+ *
+ * @param {Object} body Request body with username and password.
+ * @returns {Promise<void>} Resolves once stored.
+ */
+async function saveNofvAccount(body) {
+  const username = String(body.username || '').trim();
+  const stored = nofvStore.account;
+  const password = String(body.password || '')
+    || (stored && stored.username === username ? stored.password : '');
+  if (!username || !password) {
+    throw new HttpError(400, 'Bitte E-Mail-Adresse und Passwort angeben.');
+  }
+  if (scheduler.status().running && scheduler.status().running.id === NOFV_ID) {
+    throw new HttpError(409, 'Während eines Abgleichs lassen sich die Zugangsdaten nicht ändern.');
+  }
+  try {
+    await nofvClient.signIn(username, password);
+  } catch (error) {
+    throw new HttpError(error.code === 'credentials' ? 400 : 502, error.message);
+  }
+  nofvStore.setAccount({ username, password, savedAt: new Date().toISOString() });
+  scheduler.plan(nofvStore.schedule);
+  log(`NOFV-Zugang gespeichert für ${username}`);
+}
+
+/**
+ * Validates changes to the NOFV schedule.
+ *
+ * @param {Object} body Request body with time and enabled.
+ * @returns {Object} Fields to store.
+ */
+function nofvScheduleFields(body) {
+  const fields = {};
+  if (body.time !== undefined) {
+    if (!TIME_PATTERN.test(String(body.time || ''))) {
+      throw new HttpError(400, 'Die Uhrzeit muss im Format HH:MM angegeben werden.');
+    }
+    fields.time = body.time;
+  }
+  if (body.enabled !== undefined) {
+    fields.enabled = Boolean(body.enabled);
+  }
+  return fields;
+}
+
+/**
  * Routes one API request.
  *
  * @param {http.IncomingMessage} request Incoming request.
@@ -247,6 +357,7 @@ async function handle(request, response) {
         ? { uid: process.getuid(), gid: process.getgid() }
         : null,
       schedules: store.schedules.map(present),
+      nofv: presentNofv(),
       ...scheduler.status(),
     });
     return;
@@ -260,6 +371,35 @@ async function handle(request, response) {
   if (method === 'POST' && parts[0] === 'cancel') {
     send(response, 200, { cancelled: scheduler.cancel() });
     return;
+  }
+
+  if (parts[0] === 'nofv') {
+    if (parts[1] === 'account' && method === 'PUT') {
+      await saveNofvAccount(await readBody(request));
+      send(response, 200, presentNofv());
+      return;
+    }
+    if (parts[1] === 'account' && method === 'DELETE') {
+      scheduler.forget(NOFV_ID);
+      nofvClient.forget();
+      nofvStore.setAccount(null);
+      log('NOFV-Zugang entfernt');
+      send(response, 200, presentNofv());
+      return;
+    }
+    if (parts[1] === 'schedule' && method === 'PUT') {
+      const schedule = nofvStore.update(NOFV_ID, nofvScheduleFields(await readBody(request)));
+      scheduler.plan(schedule);
+      send(response, 200, presentNofv());
+      return;
+    }
+    if (parts[1] === 'run' && method === 'POST') {
+      if (!nofvStore.account) {
+        throw new HttpError(400, 'Bitte zuerst die Zugangsdaten für das NOFV-Portal speichern.');
+      }
+      send(response, 202, { queued: scheduler.enqueue(NOFV_ID, 'manual') });
+      return;
+    }
   }
 
   if (parts[0] === 'schedules' && parts.length === 1 && method === 'POST') {
@@ -314,7 +454,7 @@ const server = http.createServer((request, response) => {
       log(`Fehler: ${error.stack || error.message}`);
     }
     send(response, status, {
-      error: status === 500 ? 'Interner Fehler im PicHunter-Dienst.' : error.message,
+      error: status === 500 ? 'Interner Fehler im RefHunter-Dienst.' : error.message,
     });
   });
 });
@@ -334,8 +474,10 @@ process.on('SIGINT', shutdown);
 server.listen(PORT, HOST, () => {
   scheduler.start();
   const mounted = targets();
-  log(`PicHunter-Dienst lauscht auf ${HOST}:${PORT}, `
+  log(`RefHunter-Dienst lauscht auf ${HOST}:${PORT}, `
     + `Ablageorte ${mounted.length ? mounted.join(', ') : 'keine'}, `
+    + `NOFV-Ordner ${NOFV_DIR}${nofvProblem() ? ' (nicht nutzbar)' : ''}, `
+    + `NOFV-Zugang ${nofvStore.account ? 'hinterlegt' : 'fehlt'}, `
     + `Zeitzone ${Intl.DateTimeFormat().resolvedOptions().timeZone}, `
     + `${store.schedules.length} Zeitpläne`);
 });

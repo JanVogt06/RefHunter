@@ -1,5 +1,4 @@
 (() => {
-  const API = '/api/';
   const POLL_IDLE_MS = 10000;
   const POLL_BUSY_MS = 1500;
   const CONFIRM_MS = 3500;
@@ -36,96 +35,7 @@
   let timer = null;
   let reachable = null;
 
-  class ApiError extends Error {}
-
-  /**
-   * Calls the PicHunter service.
-   *
-   * @param {string} path Path below /api/.
-   * @param {{method: string, body: Object}} [options] Method and JSON body.
-   * @returns {Promise<Object>} Parsed response.
-   */
-  async function api(path, options) {
-    const { method = 'GET', body } = options || {};
-    let response;
-    try {
-      response = await fetch(API + path, {
-        method,
-        headers: body ? { 'Content-Type': 'application/json' } : {},
-        body: body ? JSON.stringify(body) : undefined,
-      });
-    } catch (error) {
-      throw new ApiError('offline');
-    }
-
-    let payload = null;
-    try {
-      payload = await response.json();
-    } catch (error) {
-      throw new ApiError('offline');
-    }
-    if (!response.ok) {
-      throw new ApiError((payload && payload.error) || `Status ${response.status}`);
-    }
-    return payload;
-  }
-
-  /**
-   * Creates an element with a class and optional text.
-   *
-   * @param {string} tag Tag name.
-   * @param {string} [className] Class attribute.
-   * @param {string} [text] Text content.
-   * @returns {HTMLElement} The element.
-   */
-  function element(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) {
-      node.className = className;
-    }
-    if (text !== undefined) {
-      node.textContent = text;
-    }
-    return node;
-  }
-
-  /**
-   * Creates an icon that refers to the sprite in the page.
-   *
-   * @param {string} name Icon name without the i- prefix.
-   * @returns {SVGElement} The icon.
-   */
-  function icon(name) {
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('class', 'icon');
-    svg.setAttribute('aria-hidden', 'true');
-    const use = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    use.setAttribute('href', `#i-${name}`);
-    svg.appendChild(use);
-    return svg;
-  }
-
-  /**
-   * Creates a button with an icon and a label.
-   *
-   * @param {string} className Class attribute.
-   * @param {string} iconName Icon name.
-   * @param {string} label Visible label, or the accessible name of an icon-only button.
-   * @param {boolean} [iconOnly] Whether the label is hidden.
-   * @returns {HTMLButtonElement} The button.
-   */
-  function button(className, iconName, label, iconOnly) {
-    const node = element('button', className);
-    node.type = 'button';
-    node.appendChild(icon(iconName));
-    if (iconOnly) {
-      node.setAttribute('aria-label', label);
-      node.title = label;
-    } else {
-      node.appendChild(element('span', '', label));
-    }
-    return node;
-  }
+  const { api, element, icon, button } = Ui;
 
   /**
    * Normalises a folder the way the service does, for the path preview.
@@ -168,20 +78,7 @@
    * @param {string} [hint] Additional line, may contain markup.
    */
   function setAlert(message, hint) {
-    alert.hidden = !message;
-    alert.innerHTML = '';
-    if (!message) {
-      return;
-    }
-    alert.appendChild(icon('alert'));
-    const body = element('div');
-    body.appendChild(element('strong', '', message));
-    if (hint) {
-      const line = element('span');
-      line.innerHTML = hint;
-      body.appendChild(line);
-    }
-    alert.appendChild(body);
+    Ui.setAlert(alert, message, hint);
   }
 
   /**
@@ -425,6 +322,7 @@
   function render() {
     const now = new Date(state.now);
     const runningId = state.running && state.running.id;
+    const fupaRunning = Boolean(runningId) && runningId !== 'nofv';
     const queued = new Set(state.queue.map((item) => item.id));
     const seen = new Set();
 
@@ -468,7 +366,7 @@
     });
 
     empty.hidden = state.schedules.length > 0 || !form.hidden;
-    pulse.hidden = !state.running;
+    pulse.hidden = !fupaRunning;
     const paths = state.targets.map((entry) => entry.path);
     foot.textContent = `${paths.length === 1 ? 'Ablageort' : 'Ablageorte'} `
       + `${paths.length ? paths.join(', ') : 'keine'} · Zeitzone ${state.timeZone}`;
@@ -484,7 +382,7 @@
       );
     } else if (locked.length) {
       setAlert(
-        `PicHunter darf nicht in ${locked.join(', ')} schreiben${user}.`,
+        `RefHunter darf nicht in ${locked.join(', ')} schreiben${user}.`,
         '<code>PUID</code> und <code>PGID</code> in der <code>docker-compose.yml</code> '
         + 'müssen zu einem Benutzer passen, der in diesem Ordner schreiben darf.',
       );
@@ -502,9 +400,11 @@
       state = await api('state');
       reachable = true;
       render();
+      document.dispatchEvent(new CustomEvent('refhunter:state', { detail: state }));
     } catch (error) {
       reachable = false;
       pulse.hidden = true;
+      document.dispatchEvent(new CustomEvent('refhunter:state', { detail: null }));
       setAlert(
         'Der Automatik-Dienst ist nicht erreichbar.',
         'Die Automatik läuft im Container neben der Seite. Läuft das aktuelle Image? '
@@ -513,7 +413,8 @@
       empty.hidden = true;
     }
 
-    const visible = Nav.current() === 'automatik' && document.visibilityState === 'visible';
+    const visible = ['automatik', 'nofv'].includes(Nav.current())
+      && document.visibilityState === 'visible';
     const busy = state && (state.running || state.queue.length);
     timer = setTimeout(refresh, visible && busy ? POLL_BUSY_MS : POLL_IDLE_MS);
   }
@@ -721,7 +622,9 @@
   cancelButton.addEventListener('click', closeForm);
   form.addEventListener('submit', onSubmit);
 
-  document.addEventListener('pichunter:schedule', (event) => {
+  document.addEventListener('refhunter:refresh', () => refresh());
+
+  document.addEventListener('refhunter:schedule', (event) => {
     Nav.show('automatik');
     openForm(null, event.detail && event.detail.link);
   });
@@ -733,7 +636,7 @@
   });
 
   Nav.onChange((view) => {
-    if (view === 'automatik' && reachable !== null) {
+    if ((view === 'automatik' || view === 'nofv') && reachable !== null) {
       refresh();
     }
   });

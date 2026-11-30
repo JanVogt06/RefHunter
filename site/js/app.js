@@ -392,7 +392,7 @@
    * Hands the profile of the current result over to the schedule form.
    */
   function onSchedule() {
-    document.dispatchEvent(new CustomEvent('pichunter:schedule', {
+    document.dispatchEvent(new CustomEvent('refhunter:schedule', {
       detail: { link: scheduleButton.dataset.link },
     }));
   }

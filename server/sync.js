@@ -1,7 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const MANIFEST = '.pichunter.json';
+const MANIFEST = '.refhunter.json';
+const LEGACY_MANIFEST = '.pichunter.json';
 const STRAGGLER_ATTEMPTS = 2;
 const STORAGE_ERRORS = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOSPC', 'EDQUOT']);
 
@@ -20,21 +21,24 @@ function writeAtomic(file, data) {
 
 /**
  * Reads the manifest of a target folder, which remembers which fupa photo
- * lives in which file so numbering stays stable when galleries grow.
+ * lives in which file so numbering stays stable when galleries grow. A
+ * manifest written under the project's former name is picked up as well.
  *
  * @param {string} root Target folder.
  * @returns {{version: number, matches: Object<string, {folder: string,
  *   fileBase: string, photos: Object<string, string>}>}} The manifest.
  */
 function readManifest(root) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(path.join(root, MANIFEST), 'utf8'));
-    if (parsed && typeof parsed.matches === 'object') {
-      return parsed;
-    }
-  } catch (error) {
-    if (error.code !== 'ENOENT') {
-      throw error;
+  for (const name of [MANIFEST, LEGACY_MANIFEST]) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(path.join(root, name), 'utf8'));
+      if (parsed && typeof parsed.matches === 'object') {
+        return parsed;
+      }
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        throw error;
+      }
     }
   }
   return { version: 1, matches: {} };
@@ -48,6 +52,7 @@ function readManifest(root) {
  */
 function writeManifest(root, manifest) {
   writeAtomic(path.join(root, MANIFEST), `${JSON.stringify(manifest, null, 1)}\n`);
+  fs.rmSync(path.join(root, LEGACY_MANIFEST), { force: true });
 }
 
 /**

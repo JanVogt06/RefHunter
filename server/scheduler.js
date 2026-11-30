@@ -1,5 +1,6 @@
 const path = require('node:path');
 const { syncReferee } = require('./sync');
+const { syncNofv } = require('./nofv/sync');
 
 const TICK_MS = 15000;
 const HISTORY_LIMIT = 10;
@@ -85,22 +86,27 @@ function outcome(summary) {
   if (summary.cancelled) {
     return 'cancelled';
   }
-  return summary.failedPhotos || summary.failedMatches ? 'partial' : 'ok';
+  return summary.failedPhotos || summary.failedMatches || summary.failedClips ? 'partial' : 'ok';
 }
 
 /**
  * Fires the stored schedules at their time of day and works through the
  * resulting runs one after another, so a night with several profiles never
- * hits fupa with more than one scan at a time.
+ * hits fupa with more than one scan at a time. The sync of the NOFV portal is
+ * one more schedule in the same queue.
  */
 class Scheduler {
   /**
    * @param {{store: Object, site: Object, targets: function(): Array<string>,
-   *   log: function(string): void}} options Collaborators, targets lists the
-   *   folders mounted into the container.
+   *   log: function(string): void, nofv: {store: Object, client: Object,
+   *   root: string, check: function(): ?string}}} options Collaborators,
+   *   targets lists the folders mounted into the container, nofv holds the
+   *   portal account, its client, the library folder and a check that tells
+   *   why the folder cannot be used.
    */
   constructor(options) {
     this.store = options.store;
+    this.nofv = options.nofv;
     this.site = options.site;
     this.targets = options.targets;
     this.log = options.log;
@@ -110,18 +116,47 @@ class Scheduler {
     this.controller = null;
     this.draining = false;
 
-    this.site.Fupa.onThrottle((seconds) => {
-      if (this.running) {
-        this.running.throttledUntil = new Date(Date.now() + seconds * 1000).toISOString();
-      }
-    });
+    this.site.Fupa.onThrottle((seconds) => this.throttled(seconds));
+  }
+
+  /**
+   * Lists every schedule, the fupa profiles and the NOFV portal.
+   *
+   * @returns {Array<Object>} Schedules.
+   */
+  all() {
+    return [...this.store.schedules, ...this.nofv.store.schedules];
+  }
+
+  /**
+   * Finds the store a schedule lives in.
+   *
+   * @param {string} id Schedule id.
+   * @returns {?Object} The store holding it.
+   */
+  storeOf(id) {
+    if (this.nofv.store.get(id)) {
+      return this.nofv.store;
+    }
+    return this.store.get(id) ? this.store : null;
+  }
+
+  /**
+   * Looks up a schedule in either store.
+   *
+   * @param {string} id Schedule id.
+   * @returns {?Object} The schedule.
+   */
+  find(id) {
+    const store = this.storeOf(id);
+    return store ? store.get(id) : null;
   }
 
   /**
    * Plans every schedule and starts checking the clock.
    */
   start() {
-    this.store.schedules.forEach((schedule) => this.plan(schedule));
+    this.all().forEach((schedule) => this.plan(schedule));
     this.timer = setInterval(() => this.tick(), TICK_MS);
   }
 
@@ -165,7 +200,7 @@ class Scheduler {
    */
   tick() {
     const now = new Date();
-    this.store.schedules.forEach((schedule) => {
+    this.all().forEach((schedule) => {
       const due = this.next.get(schedule.id);
       if (schedule.enabled && due && due <= now) {
         this.next.set(schedule.id, nextOccurrence(schedule.time, now));
@@ -184,7 +219,7 @@ class Scheduler {
   enqueue(id, trigger) {
     const busy = (this.running && this.running.id === id)
       || this.queue.some((item) => item.id === id);
-    if (busy || !this.store.get(id)) {
+    if (busy || !this.find(id)) {
       return false;
     }
     this.queue.push({ id, trigger, queuedAt: new Date().toISOString() });
@@ -225,10 +260,12 @@ class Scheduler {
    * @param {{id: string, trigger: string}} item Queued run.
    */
   async execute(item) {
-    const schedule = this.store.get(item.id);
+    const schedule = this.find(item.id);
     if (!schedule) {
       return;
     }
+    const isNofv = schedule.kind === 'nofv';
+    const where = isNofv ? this.nofv.root : location(schedule);
 
     const startedAt = new Date().toISOString();
     this.controller = new AbortController();
@@ -236,33 +273,23 @@ class Scheduler {
       id: schedule.id,
       trigger: item.trigger,
       startedAt,
-      progress: { stage: 'profile', name: schedule.name },
+      progress: { stage: isNofv ? 'login' : 'profile', name: schedule.name },
       throttledUntil: null,
     };
-    this.log(`Starte ${schedule.name} nach ${location(schedule)} (${item.trigger})`);
+    this.log(`Starte ${schedule.name} nach ${where} (${item.trigger})`);
 
     let entry;
     try {
-      if (!this.targets().includes(schedule.target)) {
-        throw new Error(`Der Ablageort ${schedule.target} ist im Container nicht eingebunden. `
-          + 'Binde ihn in der docker-compose.yml ein oder wähle einen anderen.');
-      }
-      const root = resolveFolder(schedule.target, schedule.folder);
-      if (!root) {
-        throw new Error('Der Zielordner liegt außerhalb des Ablageorts.');
-      }
-      const summary = await syncReferee(this.site, {
-        slug: schedule.slug,
-        root,
-        signal: this.controller.signal,
-        onProgress: (progress) => {
-          this.running.progress = progress;
-        },
-      });
+      const summary = isNofv
+        ? await this.runNofv()
+        : await this.runReferee(schedule);
       entry = { ...summary, status: outcome(summary) };
       this.log(`${summary.cancelled ? 'Abgebrochen' : 'Fertig'} ${schedule.name}: `
-        + `${summary.downloaded} neu, ${summary.failedPhotos} fehlend, `
-        + `${summary.present} vorhanden`);
+        + (isNofv
+          ? `${summary.downloaded} neu, ${summary.failedClips} fehlgeschlagen, `
+            + `${summary.present} vorhanden von ${summary.clips} Clips`
+          : `${summary.downloaded} neu, ${summary.failedPhotos} fehlend, `
+            + `${summary.present} vorhanden`));
     } catch (error) {
       const cancelled = this.controller.signal.aborted;
       entry = {
@@ -281,13 +308,69 @@ class Scheduler {
     };
     delete run.name;
 
-    if (this.store.get(schedule.id)) {
-      this.store.update(schedule.id, {
+    const store = this.storeOf(schedule.id);
+    if (store) {
+      store.update(schedule.id, {
         history: [run, ...(schedule.history || [])].slice(0, HISTORY_LIMIT),
       });
     }
     this.running = null;
     this.controller = null;
+  }
+
+  /**
+   * Brings the folder of a fupa schedule up to date.
+   *
+   * @param {Object} schedule The schedule.
+   * @returns {Promise<Object>} Summary of the run.
+   */
+  async runReferee(schedule) {
+    if (!this.targets().includes(schedule.target)) {
+      throw new Error(`Der Ablageort ${schedule.target} ist im Container nicht eingebunden. `
+        + 'Binde ihn in der docker-compose.yml ein oder wähle einen anderen.');
+    }
+    const root = resolveFolder(schedule.target, schedule.folder);
+    if (!root) {
+      throw new Error('Der Zielordner liegt außerhalb des Ablageorts.');
+    }
+    return syncReferee(this.site, {
+      slug: schedule.slug,
+      root,
+      signal: this.controller.signal,
+      onProgress: (progress) => {
+        this.running.progress = progress;
+      },
+    });
+  }
+
+  /**
+   * Brings the NOFV library up to date.
+   *
+   * @returns {Promise<Object>} Summary of the run.
+   */
+  async runNofv() {
+    const problem = this.nofv.check();
+    if (problem) {
+      throw new Error(problem);
+    }
+    return syncNofv(this.nofv.client, {
+      root: this.nofv.root,
+      signal: this.controller.signal,
+      onProgress: (progress) => {
+        this.running.progress = progress;
+      },
+    });
+  }
+
+  /**
+   * Marks the running sync as throttled.
+   *
+   * @param {number} seconds How long the remote side asked to wait.
+   */
+  throttled(seconds) {
+    if (this.running) {
+      this.running.throttledUntil = new Date(Date.now() + seconds * 1000).toISOString();
+    }
   }
 
   /**

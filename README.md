@@ -1,38 +1,43 @@
-# PicHunter 📸
+# RefHunter 📸🎬
 
-Downloads all photos of a fupa.net match as a single ZIP archive. Paste the
-match link, get a folder named after the fixture with the photos numbered
-inside it — no logos, no page furniture, just the match photos at the highest
-resolution fupa.net serves.
+A self-hosted archive for football referees. It does two things:
 
-Referee profiles can also be put on a schedule: every night at a time you pick,
-PicHunter walks the whole profile and fills a folder on the server with whatever
-is still missing there — including photos fupa added to old matches later.
+- **fupa.net photos** — downloads all photos of a match, a gallery or a whole
+  referee profile as a single ZIP archive, and keeps folders on the server up to
+  date every night.
+- **NOFV referee portal** — every night it fetches all training clips from
+  [nofv.filmwerte.de](https://nofv.filmwerte.de/) and files them by season and
+  game situation, each with its model solution, referee and category next to the
+  video and embedded in it.
 
-Self-hosted: one container, no accounts, no third-party services, no build step.
+Self-hosted: one container, no third-party services, no build step.
+
+RefHunter was called PicHunter before it learned about the NOFV portal; see
+[Updating from PicHunter](#updating-from-pichunter).
 
 ## Quick start
 
 ### On a server, without a checkout
 
-You do not need the source to run PicHunter — one file is enough. Create
+You do not need the source to run RefHunter — one file is enough. Create
 `docker-compose.yml` in an empty directory:
 
 ```yaml
 services:
-  pichunter:
-    image: ghcr.io/janvogt06/pichunter:latest
-    container_name: pichunter
+  refhunter:
+    image: ghcr.io/janvogt06/refhunter:latest
+    container_name: refhunter
     restart: unless-stopped
     ports:
-      - "${PICHUNTER_PORT:-8002}:80"
+      - "${REFHUNTER_PORT:-8002}:80"
     environment:
       TZ: ${TZ:-Europe/Berlin}
       PUID: ${PUID:-0}
       PGID: ${PGID:-0}
     volumes:
-      - ${PICHUNTER_PHOTOS_DIR:-./photos}:/photos
-      - ${PICHUNTER_CONFIG_DIR:-./config}:/config
+      - ${REFHUNTER_PHOTOS_DIR:-./photos}:/photos
+      - ${REFHUNTER_NOFV_DIR:-./NOFV-Portal}:/nofv
+      - ${REFHUNTER_CONFIG_DIR:-./config}:/config
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/api/health"]
       interval: 30s
@@ -55,14 +60,14 @@ Compose is not required at all — a plain container works too, with no file
 anywhere:
 
 ```bash
-docker run -d --name pichunter --restart unless-stopped \
+docker run -d --name refhunter --restart unless-stopped \
   -p 8002:80 -e TZ=Europe/Berlin \
-  -v "$PWD/photos:/photos" -v "$PWD/config:/config" \
-  ghcr.io/janvogt06/pichunter:latest
+  -v "$PWD/photos:/photos" -v "$PWD/NOFV-Portal:/nofv" -v "$PWD/config:/config" \
+  ghcr.io/janvogt06/refhunter:latest
 ```
 
-The two volumes only matter for the nightly schedules; the manual ZIP download
-works without them.
+The volumes only matter for the nightly runs; the manual ZIP download works
+without them.
 
 ### From a checkout
 
@@ -76,11 +81,11 @@ host's address, for example `http://192.168.1.20:8002`.
 The port can be changed without touching the Compose file:
 
 ```bash
-PICHUNTER_PORT=9000 docker compose up -d
+REFHUNTER_PORT=9000 docker compose up -d
 ```
 
 To keep the site reachable only from the host itself, change the port mapping in
-`docker-compose.yml` to `"127.0.0.1:${PICHUNTER_PORT:-8002}:80"`.
+`docker-compose.yml` to `"127.0.0.1:${REFHUNTER_PORT:-8002}:80"`.
 
 ### Settings
 
@@ -89,33 +94,36 @@ file next to `docker-compose.yml`:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `PICHUNTER_PORT` | `8002` | Port on the host |
-| `PICHUNTER_PHOTOS_DIR` | `./photos` | Host folder mounted as `/photos` for the nightly schedules |
-| `PICHUNTER_CONFIG_DIR` | `./config` | Host folder holding the schedules |
+| `REFHUNTER_PORT` | `8002` | Port on the host |
+| `REFHUNTER_PHOTOS_DIR` | `./photos` | Host folder mounted as `/photos` for the nightly schedules |
+| `REFHUNTER_NOFV_DIR` | `./NOFV-Portal` | Host folder mounted as `/nofv` for the NOFV clips |
+| `REFHUNTER_CONFIG_DIR` | `./config` | Host folder holding the schedules and the NOFV account |
 | `TZ` | `Europe/Berlin` | Time zone the schedule times refer to |
-| `PUID`, `PGID` | `0` | User and group the photos are written as |
+| `PUID`, `PGID` | `0` | User and group the photos and clips are written as |
 
 For example, on a NAS:
 
 ```bash
-PICHUNTER_PHOTOS_DIR=/volume1/Fotos/fupa PUID=1000 PGID=10 docker compose up -d
+REFHUNTER_PHOTOS_DIR=/volume1/Fotos/fupa PUID=1000 PGID=10 docker compose up -d
 ```
 
 With the defaults the photos belong to root. Set `PUID` and `PGID` to your own
 user (`id -u`, `id -g`) so you can move or delete them without `sudo`; that
 user needs write access to every photo folder. If the host folder does not exist
-yet, Docker creates it owned by root, so create it yourself first.
+yet, Docker creates it owned by root, so create it yourself first. The NOFV
+folder is the exception: an empty one is handed over to `PUID`/`PGID` at start.
 
 ### Several photo folders
 
 A schedule can write into any folder mounted into the container, so completely
 different places on the host work side by side. Mount as many as you like, under
-any path except `/config`:
+any path except `/config` and `/nofv`:
 
 ```yaml
     volumes:
       - /volume1/Bilder/Jan/Schiedsrichter/Fupa:/photos-jan
       - /volume1/Bilder/Maik/Schiedsrichter/Fupa:/photos-maik
+      - ./NOFV-Portal:/nofv
       - ./config:/config
 ```
 
@@ -124,6 +132,22 @@ as **Ablageort** in the schedule form. Nothing outside of them is written: a
 folder that is not mounted is refused, both when saving a schedule and when it
 runs, because anything written there would live inside the container and vanish
 with the next update.
+
+### Updating from PicHunter
+
+Nothing on disk has to move. In your `docker-compose.yml`:
+
+1. change the image to `ghcr.io/janvogt06/refhunter:latest` (the old
+   `pichunter` image receives no updates),
+2. add the NOFV folder under `volumes`, for example `./NOFV-Portal:/nofv`,
+3. rename `PICHUNTER_*` variables in a `.env` file to `REFHUNTER_*`; inside the
+   container the old names are still understood.
+
+Schedules in `/config` are picked up unchanged, and so are the `.pichunter.json`
+files in existing photo folders: the next run reads them and writes
+`.refhunter.json` instead.
+
+### Network
 
 Nothing in this project opens a port on the internet. As long as your router
 does not forward one, the instance is reachable inside your network only.
@@ -154,7 +178,7 @@ folder with continuous numbering.
 
 ### A referee profile
 
-PicHunter walks every season the referee appears in, checks each match for
+RefHunter walks every season the referee appears in, checks each match for
 galleries and packs one folder per match that actually has photos. Matches
 without photos get no folder. The folder name is prefixed with the kickoff date
 so the archive sorts chronologically and repeated fixtures cannot collide, while
@@ -189,7 +213,7 @@ photographers' original files are not publicly available.
 
 fupa's resizer strips the photos down to orientation, resolution and colour
 space — there is no capture time left in them, so a photo library falls back to
-whenever you happened to download the file. PicHunter therefore writes the match
+whenever you happened to download the file. RefHunter therefore writes the match
 data into every photo before archiving it:
 
 | Field | Value |
@@ -223,7 +247,7 @@ manual download does, and writes the photos in the same layout:
 ```
 /volume1/Bilder/Jan/Schiedsrichter/Fupa/      mounted as /photos-jan
 └── Saison 2026/                              optional subfolder
-    ├── .pichunter.json
+    ├── .refhunter.json
     ├── 2023-08-19 FC Thüringen Jena vs SV Rositz/
     │   ├── FC Thüringen Jena vs SV Rositz - 001.jpg
     │   └── …
@@ -234,7 +258,7 @@ Every run checks **all** matches again, not just recent ones, because fupa adds
 galleries to old matches as well. Only photos whose file is missing are
 downloaded, so a night without new photos costs the scan and nothing else.
 
-`.pichunter.json` remembers which fupa photo lives in which file. That keeps the
+`.refhunter.json` remembers which fupa photo lives in which file. That keeps the
 numbering stable: a photo added to a match you already have gets the next free
 number instead of shifting the existing files, and the folder name of a match is
 kept even if fupa later renames a team. Delete a photo and it comes back on the
@@ -253,6 +277,115 @@ runs. **Jetzt holen** starts a run immediately, and a run in progress can be
 cancelled without leaving half-written files behind. A run missed because the
 container was down is not caught up; the next one happens the following night.
 
+## NOFV referee portal
+
+The **NOFV-Portal** tab signs in to [nofv.filmwerte.de](https://nofv.filmwerte.de/),
+the training portal of the Nordostdeutscher Fußballverband, and mirrors every
+clip there into the folder mounted as `/nofv`, sorted by season and game
+situation:
+
+```
+NOFV-Portal/                                     mounted as /nofv
+├── .refhunter-nofv.json
+└── Saison 2026-2027/
+    ├── Persönliche Strafen/
+    │   └── Verwarnung/
+    │       ├── 2026-11-22 RL 17. Spieltag - BFC Dynamo - Hallescher FC.mp4
+    │       └── 2026-11-22 RL 17. Spieltag - BFC Dynamo - Hallescher FC.txt
+    └── Zweikämpfe/
+        └── Zweikampf - Foulspiel/
+            ├── 2026-11-21 RL 17. Spieltag - SV Tasmania Berlin - Hertha BSC II (2).mp4
+            └── 2026-11-21 RL 17. Spieltag - SV Tasmania Berlin - Hertha BSC II (2).txt
+```
+
+The `.txt` next to each video holds the model solution as written in the portal,
+together with date, season, referee, category, length and the link to the clip:
+
+```
+RL, 17. Spieltag, 22.11.2026
+BFC Dynamo - Hallescher FC
+
+Datum:          22.11.2026
+Saison:         2026/2027
+Schiedsrichter: Sirko Müke
+Kategorie:      Persönliche Strafen › Verwarnung
+Dauer:          22 Sek.
+Portal:         https://nofv.filmwerte.de/de/sports-videos/rl-17-spieltag-22112026-6
+
+Musterlösung
+============
+Die 10/BFC versucht mit einem Tackling an der Seitenlinie …
+```
+
+The same information is embedded into the MP4, so it shows up in players and
+media servers such as VLC, Plex or Infuse:
+
+| Tag | Value |
+| --- | --- |
+| `title` | matchday and fixture |
+| `artist` | referee |
+| `album` | season |
+| `genre` | game situation |
+| `date` | day of the match |
+| `description`, `synopsis` | model solution |
+| `comment` | game situation, referee and model solution |
+
+Files carry the day of the match as their modification time.
+
+Several scenes of the same match are numbered in the order the portal published
+them. A clip filed under several game situations appears in every matching
+folder as a hard link, so it takes its space only once; on file systems without
+hard links it is copied. Clips without a game situation land in
+`Ohne Kategorie`, clips without a season in `Ohne Saison`.
+
+### Account
+
+The portal requires a login. Enter e-mail address and password in the tab; the
+service signs in once to check them and stores them only when the portal accepts
+them. They live in `nofv.json` in the config folder, readable by the service
+user only, and are sent nowhere but to the portal. The password is never shown
+again in the interface; to change only the e-mail address or the time, leave the
+password field empty. The password has to be stored rather than a token because
+the portal's tokens expire and a nightly run has to be able to sign in again on
+its own. Removing the access in the tab deletes it from the file; the clips stay.
+
+### Nightly run
+
+The portal sync is one more entry in the queue of the schedules, so it never
+runs at the same time as a fupa profile. It starts at 04:00 by default; the time
+and the switch to pause it are on its card, and **Jetzt holen** starts it
+immediately.
+
+Every run lists all clips and loads the full record of each, because the portal
+may file a clip under another situation or revise its solution later. A video is
+only downloaded when it is missing. When the category changes, the clip is moved
+and empty folders are removed; when the solution changes, the text file is
+rewritten and the tags in the video are updated locally without downloading it
+again. Delete a video and it comes back on the next run.
+
+### Nothing downloaded is lost
+
+The folder is an archive, not a mirror. Clips the portal takes down, seasons the
+account loses access to and records that fail to load are left exactly as they
+are; a failed sign-in aborts the run before anything is touched. A file is only
+ever replaced by a complete successor — a new version of its tags or a higher
+resolution — and the only places that are cleared are those of a moved clip,
+after it is in its new place. A category that only changes in upper or lower
+case keeps its folder, because on macOS and most NAS shares the old and new
+names are the same folder. Files RefHunter did not write are never touched.
+
+### Quality
+
+The portal streams the clips as HLS and DASH at up to 1280×720 and reports them
+as standard definition; there is no larger version to get. `ffmpeg`, part of the
+image, picks the highest resolution on offer and copies the streams into an MP4
+without re-encoding, so the file is bit for bit what the portal plays, and a
+clip takes a few seconds. Should the portal start reporting a clip in high or
+ultra high definition, the next run downloads it again and replaces the smaller
+file once the new one is complete. A season of the portal amounts to a few
+gigabytes. `.refhunter-nofv.json` remembers the name, the places and the
+resolution of every clip so the numbering stays stable.
+
 ## How it works
 
 The container runs nginx, which does three things:
@@ -261,7 +394,8 @@ The container runs nginx, which does three things:
 - reverse-proxies `/fupa/…` to `https://api.fupa.net/…`
 - forwards `/api/…` to a small Node.js service inside the same container
 
-The service holds the schedules and runs them. It has no dependencies beyond
+The service holds the schedules and runs them, the NOFV sync included; the NOFV
+portal is reached by the service only, never through the page. It has no dependencies beyond
 Node itself and does not duplicate the page logic: it loads the page's own
 `fupa.js`, `exif.js` and `collect.js` into its global scope the same way the
 browser does, so a nightly photo carries exactly the same metadata as one from a
@@ -312,7 +446,7 @@ cannot be repurposed as a general fupa.net relay:
 
 Pushing a tag that starts with `v` builds a multi-architecture image
 (`linux/amd64` and `linux/arm64`), pushes it to
-`ghcr.io/janvogt06/pichunter` as `<version>`, `<major>.<minor>` and `latest`,
+`ghcr.io/janvogt06/refhunter` as `<version>`, `<major>.<minor>` and `latest`,
 and creates a GitHub release with generated notes.
 
 ## Development
@@ -331,11 +465,13 @@ The service also runs on its own, which is handy for trying the sync without a
 container:
 
 ```bash
-PICHUNTER_TARGETS=./photos PICHUNTER_CONFIG=./config node server/index.js
+REFHUNTER_TARGETS=./photos REFHUNTER_CONFIG=./config REFHUNTER_NOFV=./NOFV-Portal \
+  node server/index.js
 ```
 
-`PICHUNTER_TARGETS` takes a comma separated list of folders and replaces the
-mount detection, which only works on Linux.
+`REFHUNTER_TARGETS` takes a comma separated list of folders and replaces the
+mount detection, which only works on Linux. The NOFV sync needs `ffmpeg` on the
+`PATH`.
 
 ## Layout
 
@@ -349,30 +485,38 @@ mount detection, which only works on Linux.
 | `site/js/zip.js` | Dependency-free store-only ZIP writer |
 | `site/js/exif.js` | Dependency-free EXIF writer |
 | `site/js/format.js` | Number, size and date formatting |
-| `site/js/nav.js` | Switching between the Download and Automatik tabs |
+| `site/js/nav.js` | Switching between the Download, Automatik and NOFV-Portal tabs |
+| `site/js/ui.js` | Service calls and element helpers shared by the tabs |
 | `site/js/app.js` | Download tab |
-| `site/js/schedules.js` | Automatik tab |
-| `server/index.js` | Schedule API |
+| `site/js/schedules.js` | Automatik tab; polls the service state for both server-side tabs |
+| `site/js/nofv.js` | NOFV-Portal tab |
+| `server/index.js` | Schedule and NOFV API |
 | `server/scheduler.js` | Fires schedules at their time and queues the runs |
 | `server/sync.js` | Brings a folder up to date with a profile |
 | `server/store.js` | Keeps the schedules in the config volume |
 | `server/targets.js` | Finds the photo folders mounted into the container |
 | `server/shared.js` | Loads the page scripts into Node |
+| `server/nofv/client.js` | NOFV portal client: sign-in, clip list, clip records, streams |
+| `server/nofv/library.js` | Folder and file names, text file and video tags of a clip |
+| `server/nofv/sync.js` | Brings the NOFV folder up to date with the portal |
+| `server/nofv/store.js` | Keeps the NOFV account and its schedule in the config volume |
 | `docker/default.conf` | nginx: static site, fupa proxy and the service |
 | `docker/resolver.conf.template` | nginx resolver, filled in at container start |
 | `docker/start.sh` | Starts the service next to nginx and restarts it if it dies |
-| `Dockerfile` | nginx and Node image with site and service baked in |
+| `Dockerfile` | nginx, Node and ffmpeg image with site and service baked in |
 | `docker-compose.yml` | Service, port, volumes and health check |
 | `.github/workflows/release.yml` | Image build and release on tag push |
 
 No JavaScript dependencies, no CDN, no build tooling — on the server side
-neither.
+neither; the only extra program is `ffmpeg` for the NOFV videos.
 
 ## Note on rights
 
 The photos belong to the respective photographers and are protected by
 copyright. fupa.net states that use and re-uploads require written consent.
-PicHunter only makes downloading easier; obtaining permission is up to you.
+The NOFV clips belong to the Nordostdeutscher Fußballverband and are meant for
+the training of its referees; keep them to yourself. RefHunter only makes
+downloading easier; obtaining permission is up to you.
 
 ## License
 

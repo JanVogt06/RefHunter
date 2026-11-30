@@ -75,21 +75,43 @@ function detectMounts(configDir) {
 }
 
 /**
- * Lists the folders a schedule may write into. PICHUNTER_TARGETS names them
+ * Lists the folders a schedule may write into. REFHUNTER_TARGETS names them
  * explicitly as a comma separated list; otherwise they are the folders mounted
  * into the container.
  *
  * @param {string} configDir Config folder, never offered as a target.
+ * @param {Array<string>} [reserved] Folders kept for other purposes, such as
+ *   the NOFV library, never offered either.
  * @returns {Array<string>} Absolute paths, sorted.
  */
-function listTargets(configDir) {
-  const explicit = String(process.env.PICHUNTER_TARGETS || '')
+function listTargets(configDir, reserved) {
+  const explicit = String(process.env.REFHUNTER_TARGETS || process.env.PICHUNTER_TARGETS || '')
     .split(',')
     .map((entry) => entry.trim())
     .filter(Boolean)
     .map((entry) => path.resolve(entry));
   const found = explicit.length ? explicit : (detectMounts(configDir) || []);
-  return [...new Set(found)].sort((a, b) => a.localeCompare(b, 'de'));
+  const skip = (reserved || []).map((entry) => path.resolve(entry));
+  return [...new Set(found)]
+    .filter((entry) => !skip.some((dir) => within(entry, dir)))
+    .sort((a, b) => a.localeCompare(b, 'de'));
+}
+
+/**
+ * Tells whether a folder is mounted into the container from outside, so files
+ * written there survive an update. Outside of Linux, where the mount table
+ * cannot be read, an existing folder counts as mounted.
+ *
+ * @param {string} dir Folder to check.
+ * @param {string} configDir Config folder.
+ * @returns {boolean} Whether the folder is usable.
+ */
+function isMounted(dir, configDir) {
+  if (!isDirectory(dir)) {
+    return false;
+  }
+  const mounts = detectMounts(configDir);
+  return mounts === null || mounts.includes(path.resolve(dir));
 }
 
 /**
@@ -107,4 +129,4 @@ function isWritable(dir) {
   }
 }
 
-module.exports = { listTargets, isWritable };
+module.exports = { listTargets, isWritable, isMounted };

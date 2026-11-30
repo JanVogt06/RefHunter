@@ -2,6 +2,7 @@ const Nav = (() => {
   const VIEWS = {
     download: { tab: 'tab-download', panel: 'view-download' },
     automatik: { tab: 'tab-auto', panel: 'view-auto' },
+    nofv: { tab: 'tab-nofv', panel: 'view-nofv' },
   };
   const listeners = [];
 
@@ -16,7 +17,7 @@ const Nav = (() => {
   }
 
   /**
-   * Shows the view named in the address and hides the other one.
+   * Shows the view named in the address and hides the others.
    */
   function render() {
     const active = current();

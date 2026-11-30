@@ -21,7 +21,7 @@ jobs:
         id: image
         run: |
           owner=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          echo "name=ghcr.io/$owner/pichunter" >> "$GITHUB_OUTPUT"
+          echo "name=ghcr.io/$owner/refhunter" >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3

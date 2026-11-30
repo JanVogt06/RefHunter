@@ -1,18 +1,19 @@
 services:
-  pichunter:
-    image: ghcr.io/janvogt06/pichunter:latest
+  refhunter:
+    image: ghcr.io/janvogt06/refhunter:latest
     build: .
-    container_name: pichunter
+    container_name: refhunter
     restart: unless-stopped
     ports:
-      - "${PICHUNTER_PORT:-8002}:80"
+      - "${REFHUNTER_PORT:-8002}:80"
     environment:
       TZ: ${TZ:-Europe/Berlin}
       PUID: ${PUID:-0}
       PGID: ${PGID:-0}
     volumes:
-      - ${PICHUNTER_PHOTOS_DIR:-./photos}:/photos
-      - ${PICHUNTER_CONFIG_DIR:-./config}:/config
+      - ${REFHUNTER_PHOTOS_DIR:-./photos}:/photos
+      - ${REFHUNTER_NOFV_DIR:-./NOFV-Portal}:/nofv
+      - ${REFHUNTER_CONFIG_DIR:-./config}:/config
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1/api/health"]
       interval: 30s

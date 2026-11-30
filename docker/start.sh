@@ -4,15 +4,18 @@ set -e
 PUID="${PUID:-0}"
 PGID="${PGID:-0}"
 
-mkdir -p "$PICHUNTER_CONFIG"
+mkdir -p "$REFHUNTER_CONFIG"
 if [ "$PUID" != "0" ]; then
-  chown -R "$PUID:$PGID" "$PICHUNTER_CONFIG"
+  chown -R "$PUID:$PGID" "$REFHUNTER_CONFIG"
+  if [ -d "$REFHUNTER_NOFV" ] && [ -z "$(ls -A "$REFHUNTER_NOFV")" ]; then
+    chown "$PUID:$PGID" "$REFHUNTER_NOFV" || true
+  fi
 fi
 
 (
   while true; do
-    su-exec "$PUID:$PGID" node /opt/pichunter/server/index.js || true
-    echo "PicHunter-Dienst beendet, Neustart in 5 Sekunden" >&2
+    su-exec "$PUID:$PGID" node /opt/refhunter/server/index.js || true
+    echo "RefHunter-Dienst beendet, Neustart in 5 Sekunden" >&2
     sleep 5
   done
 ) &
